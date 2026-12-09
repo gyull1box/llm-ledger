@@ -140,9 +140,12 @@ class GatewayContainersTest {
     @Test
     void usesFallbackForHalfOfRequestsAndRecordsItsRate() {
         UUID user = UUID.randomUUID();
-        var gateway = gateway();
+        var models = springAiModels();
+        var gateway = gateway(models);
         var prompts = new String[] {"hello", "phase3-rate-limit", "another normal request", "phase3-slow"};
-        var exercise = seed(user, 2000).thenMany(Flux.range(0, prompts.length).concatMap(index -> {
+        var exercise = seed(user, 2000)
+            .then(models.primary(ChatInput.text("Warm local client"), 25).then())
+            .thenMany(Flux.range(0, prompts.length).concatMap(index -> {
             UUID id = UUID.randomUUID();
             return gateway.stream(id, user, HASH, ChatInput.text(prompts[index]), 25, false)
                 .collectList().doOnNext(text -> assertTrue(text.stream().anyMatch(part ->
@@ -505,9 +508,16 @@ class GatewayContainersTest {
     }
 
     private static Gateway gateway() {
+        return gateway(springAiModels());
+    }
+
+    private static SpringAiModels springAiModels() {
         String endpoint = wiremockUrl + "/v1";
-        var models = new SpringAiModels(endpoint, "fixture-key", "primary-mock", "wiremock",
+        return new SpringAiModels(endpoint, "fixture-key", "primary-mock", "wiremock",
             endpoint, "fallback-mock", wiremockUrl, "unused");
+    }
+
+    private static Gateway gateway(SpringAiModels models) {
         return new Gateway(reservations, models, new LocalEmbeddings("hash", "unused", wiremockUrl),
             new SemanticCache(sql), Duration.ofMillis(1200), Duration.ofSeconds(5));
     }
