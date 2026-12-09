@@ -358,3 +358,30 @@ Ubuntu WSL2에서 Linux Docker Engine 29.10.1, Java 25, k6 2.4.0으로 실행했
 - Redis와 PostgreSQL을 포함한 Gradle 테스트 38건이 모두 통과했다. DLQ 재할당 및 아웃박스 96건 배치 회귀 테스트를 포함한다.
 - 첫 200 VU 실행은 HTTP 타임아웃으로 실패했다. 짧은 진단 실행에서는 Redis가 직접 명령에 응답하고 PostgreSQL 연결이 유휴 상태인 동안 공유 Redis 소켓의 수신 큐에 데이터가 남아 있었다. 제한된 Redis 응답을 모두 읽고 다음 명령을 보내도록 배치 처리를 변경한 뒤 55초 재실행이 통과했다.
 - 재실행 직후 아웃박스 대기 건수는 40,137건, DLQ는 0건이었다. 이 측정은 HTTP 응답과 Redis 정산까지의 지연을 보여준다. 대기 중인 PostgreSQL 원장 적재의 완료 시간은 측정하지 않았다.
+
+### 아웃박스 배치 적재 후 재측정
+
+릴레이는 최대 64개의 이벤트를 한 PostgreSQL 문장으로 적재한다. 이 문장에서 새로 들어간 원장 행만 계정별로 합산해 차감하며, 성공한 배치는 Redis에서 일괄 확인한다. 배치 실패 시 개별 재시도로 전환하고 반복 실패한 이벤트만 DLQ에 보관한다.
+
+같은 WSL·Docker 환경에서 200 VU, 55초로 다시 측정했다. 두 실행의 요청 수는 각각 41,356건과 41,389건이며, 표는 단일 실행씩의 관측 결과다.
+
+| 측정 항목 | 이전 실행 | 배치 적재 후 |
+| --- | ---: | ---: |
+| 부하 종료 직후 아웃박스 대기 | 40,137건 | 8,622건 |
+| 부하 종료 후 아웃박스·DLQ가 모두 0건으로 확인될 때까지 | 미측정 | 7.798초 |
+| 캐시 미사용 p95 | 253.55 ms | 308.21 ms |
+| 캐시 사용 p95 | 246.15 ms | 300.70 ms |
+
+재측정의 HTTP 실패는 0건이었다. 캐시 사용 구간의 요청 20,768건에서 WireMock 호출은 0건이었다. 선홀딩 경쟁 승인 1건과 캐시 워밍업 1건을 포함한 원장 41,391행을 확인했고, 검증 계정 세 개에서 원장 합계와 PostgreSQL·Redis 잔액이 일치했다. 테스트 39건을 모두 통과했다.
+
+### 원장 배출 시간 재현
+
+앞 절과 같이 새 계정 세 개를 만든 뒤 같은 ID를 Bash 환경 변수로 설정한다. 다른 트래픽이 없는 검증용 Compose 인스턴스에서 실행한다. 검증 스크립트는 Redis 아웃박스·DLQ 길이를 250ms 간격으로 확인하고, 큐가 비면 각 계정의 원장 건수와 양쪽 잔액을 대조한다.
+
+```bash
+set -o pipefail
+mkdir -p build/phase4
+k6 run --quiet load-tests/concurrency.js &&
+  k6 run --quiet load-tests/cache.js 2>&1 | tee build/phase4/cache-summary.log &&
+  DRAIN_STARTED_MS="$(date +%s%3N)" bash load-tests/verify-drain.sh build/phase4/cache-summary.log
+```
