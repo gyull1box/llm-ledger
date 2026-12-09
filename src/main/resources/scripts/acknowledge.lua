@@ -1,4 +1,6 @@
--- Keep a short-lived replay marker after PostgreSQL commits the permanent request UUID.
-redis.call('ZREM', KEYS[1], ARGV[1])
-redis.call('EXPIRE', KEYS[2], 86400)
+-- Mark every committed request for replay protection after removing it from the outbox.
+redis.call('ZREM', KEYS[1], unpack(ARGV))
+for i = 2, #KEYS do
+    redis.call('EXPIRE', KEYS[i], 86400)
+end
 return 1

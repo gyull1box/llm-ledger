@@ -249,6 +249,8 @@ class GatewayContainersTest {
         var pricing = new Pricing(Pricing.Source.PRIMARY, "test", tariff.model(), 1);
         var settlement = new Settlement(hold, new Settlement.Outcome.Completed(), 70, 70, pricing,
             new ModelCharge("gpt-4o", tariff, 45));
+        var healthyHold = new Hold(UUID.randomUUID(), user, HASH, 60);
+        var healthy = new Settlement(healthyHold, new Settlement.Outcome.Completed(), 40, 40, pricing);
         var worker = new SettlementRecoveryWorker(new SettlementDeadLetters(redis),
             new SettlementLedgerService(new SettlementLedger(sql)));
 
@@ -272,12 +274,15 @@ class GatewayContainersTest {
         var exercise = seed(user, 1000)
             .then(reservations.reserve(hold)).doOnNext(decision -> assertEquals(Decision.ACCEPTED, decision))
             .then(reservations.settle(settlement))
+            .then(reservations.reserve(healthyHold)).doOnNext(decision -> assertEquals(Decision.ACCEPTED, decision))
+            .then(reservations.settle(healthy))
             .then(setupFailure)
             .then(relay.flush())
             .then(sql.sql("SELECT last_value FROM dlq_insert_attempts")
                 .map((row, metadata) -> row.get("last_value", Long.class)).one())
-            .doOnNext(attempts -> assertEquals(4L, attempts))
+            .doOnNext(attempts -> assertEquals(5L, attempts))
             .then(ledger(id).hasElement()).doOnNext(recorded -> assertEquals(false, recorded))
+            .then(ledger(healthyHold.requestId()).hasElement()).doOnNext(recorded -> assertTrue(recorded))
             .then(streams.range("settlement:dlq", Range.unbounded()).single())
             .doOnNext(record -> {
                 assertEquals(id.toString(), record.getValue().get("request_id"));
@@ -301,7 +306,7 @@ class GatewayContainersTest {
             .then(streams.size("settlement:dlq")).doOnNext(size -> assertEquals(0L, size))
             .then(streams.pending("settlement:dlq", "settlement-recovery"))
             .doOnNext(summary -> assertEquals(0L, summary.getTotalPendingMessages()))
-            .then(reservations.balance(user)).doOnNext(balance -> assertEquals(930L, balance))
+            .then(reservations.balance(user)).doOnNext(balance -> assertEquals(890L, balance))
             .then(sql.sql("""
                 SELECT ledger.charged_credits, ledger.released_credits, account.balance_credits,
                        ledger.executed_model, ledger.saved_credits, ledger.optimization_status, ledger.saved_tokens
@@ -312,7 +317,7 @@ class GatewayContainersTest {
         StepVerifier.create(exercise).assertNext(row -> {
             assertEquals(70L, row.get("charged_credits"));
             assertEquals(130L, row.get("released_credits"));
-            assertEquals(930L, row.get("balance_credits"));
+            assertEquals(890L, row.get("balance_credits"));
             assertEquals("gpt-4o-mini", row.get("executed_model"));
             assertEquals(45L, row.get("saved_credits"));
             assertEquals("ACCEPTED", row.get("optimization_status"));
@@ -467,6 +472,35 @@ class GatewayContainersTest {
             assertEquals(96L, result.getT1().requests());
             assertEquals(96L, result.getT1().chargedCredits());
             assertEquals(1904L, result.getT2());
+        }).expectComplete().verify(LIMIT);
+    }
+
+    @Test
+    void batchDebitsOnlyNewRowsAcrossAccountsAndConcurrentRetries() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        var ledger = new SettlementLedger(sql);
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "fixture", 1);
+        var one = new Settlement(new Hold(UUID.randomUUID(), first, HASH, 100),
+            new Settlement.Outcome.Completed(), 10, 10, pricing);
+        var two = new Settlement(new Hold(UUID.randomUUID(), first, HASH, 100),
+            new Settlement.Outcome.Completed(), 20, 20, pricing);
+        var three = new Settlement(new Hold(UUID.randomUUID(), second, HASH, 100),
+            new Settlement.Outcome.Completed(), 7, 7, pricing);
+        var exercise = seed(first, 1000).then(seed(second, 1000)).then(ledger.record(one))
+            .then(Mono.when(ledger.recordBatch(java.util.List.of(one, two, three)),
+                ledger.recordBatch(java.util.List.of(three, two, one))))
+            .then(ledger.summary(first).zipWith(ledger.summary(second)))
+            .flatMap(summaries -> reservations.balance(first).zipWith(reservations.balance(second))
+                .doOnNext(balances -> {
+                    assertEquals(970L, balances.getT1());
+                    assertEquals(993L, balances.getT2());
+                }).thenReturn(summaries));
+        StepVerifier.create(exercise).assertNext(summaries -> {
+            assertEquals(2L, summaries.getT1().requests());
+            assertEquals(30L, summaries.getT1().chargedCredits());
+            assertEquals(1L, summaries.getT2().requests());
+            assertEquals(7L, summaries.getT2().chargedCredits());
         }).expectComplete().verify(LIMIT);
     }
 

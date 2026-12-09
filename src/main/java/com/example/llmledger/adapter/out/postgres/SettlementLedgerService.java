@@ -2,6 +2,7 @@ package com.example.llmledger.adapter.out.postgres;
 
 import com.example.llmledger.domain.settlement.Settlement;
 import java.time.Duration;
+import java.util.List;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
@@ -12,6 +13,10 @@ public final class SettlementLedgerService {
 
     public SettlementLedgerService(SettlementLedger ledger) {
         this.ledger = ledger;
+    }
+
+    public Mono<Void> recordBatch(List<Settlement> settlements) {
+        return Mono.defer(() -> ledger.recordBatch(settlements));
     }
 
     public Mono<Void> record(Settlement settlement) {

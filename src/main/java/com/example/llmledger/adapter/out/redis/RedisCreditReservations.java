@@ -190,7 +190,17 @@ public final class RedisCreditReservations implements CreditReservations {
     }
 
     public Mono<Void> acknowledge(UUID id) {
-        return execute(ACKNOWLEDGE, List.of(OUTBOX, requestKey(id)), List.of(id.toString())).then();
+        return acknowledge(List.of(id));
+    }
+
+    public Mono<Void> acknowledge(List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Mono.empty();
+        }
+        var keys = new ArrayList<String>(ids.size() + 1);
+        keys.add(OUTBOX);
+        ids.stream().map(RedisCreditReservations::requestKey).forEach(keys::add);
+        return execute(ACKNOWLEDGE, keys, ids.stream().map(UUID::toString).toList()).then();
     }
 
     public Mono<Void> defer(UUID id) {
