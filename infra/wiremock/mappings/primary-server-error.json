@@ -1,0 +1,32 @@
+{
+  "name": "server-error",
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPath": "/v1/chat/completions",
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": {
+          "expression": "$.model",
+          "equalTo": "primary-mock"
+        }
+      },
+      {
+        "contains": "phase3-server-error"
+      }
+    ]
+  },
+  "response": {
+    "status": 503,
+    "fixedDelayMilliseconds": 0,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "error": {
+        "message": "WireMock server-error",
+        "type": "local_fixture"
+      }
+    }
+  }
+}

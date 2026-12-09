@@ -1,0 +1,5 @@
+gateway:
+  fallback:
+    provider: ollama
+  embedding:
+    provider: ollama

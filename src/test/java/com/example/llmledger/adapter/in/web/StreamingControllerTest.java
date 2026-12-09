@@ -1,0 +1,49 @@
+package com.example.llmledger.adapter.in.web;
+
+import com.example.llmledger.application.port.CreditReservations;
+import com.example.llmledger.application.gateway.Gateway;
+import com.example.llmledger.adapter.out.llm.SpringAiModels;
+import com.example.llmledger.adapter.out.llm.LocalEmbeddings;
+import com.example.llmledger.adapter.out.postgres.SemanticCache;
+import com.example.llmledger.domain.settlement.Settlement;
+import com.example.llmledger.domain.settlement.Settlement.Hold;
+import java.util.UUID;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Mono;
+
+class StreamingControllerTest {
+    @Test
+    void respondsWithPaymentRequiredBeforeSseIsCommitted() {
+        var reservations = new CreditReservations() {
+            @Override
+            public Mono<Decision> reserve(Hold hold) {
+                return Mono.just(Decision.INSUFFICIENT);
+            }
+
+            @Override
+            public Mono<Void> settle(Settlement settlement) {
+                return Mono.error(new AssertionError("A rejected reservation cannot be settled"));
+            }
+        };
+        var endpoint = "http://127.0.0.1:8089/v1";
+        var models = new SpringAiModels(endpoint, "fixture-key", "primary-mock", "wiremock",
+            endpoint, "fallback-mock", "http://127.0.0.1:11434", "qwen2.5:0.5b");
+        var gateway = new Gateway(reservations, models,
+            new LocalEmbeddings("hash", "nomic-embed-text", "http://127.0.0.1:11434"),
+            new SemanticCache(null), Duration.ofMillis(750), Duration.ofSeconds(10));
+        var client = WebTestClient.bindToController(new StreamingController(gateway)).build();
+
+        client.post().uri("/v1/chat/completions")
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .header("X-User-Id", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .accept(MediaType.TEXT_EVENT_STREAM)
+            .bodyValue("""
+                {"model":"gateway","messages":[{"role":"user","content":"hello"}],"max_tokens":800,"stream":true}
+                """)
+            .exchange().expectStatus().isEqualTo(402);
+    }
+}

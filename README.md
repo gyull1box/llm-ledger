@@ -1,0 +1,308 @@
+# llm-ledger
+
+프로젝트 폴더 및 Gradle 프로젝트 이름은 `llm-ledger`, GitHub 저장소 이름은 `llmledger`다. 기본 실행은 PostgreSQL 16과 pgvector, Redis, WireMock만 사용하며 외부 계정이나 유료 API 키가 필요 없다. `/actuator/health/liveness`는 애플리케이션 기동을, `/actuator/health`는 의존성 상태까지 확인한다.
+
+## 해결하는 문제
+
+- 불필요한 인사말, 중복된 배경, 모호한 분량 지시가 입력 토큰을 늘리고 재질문을 유발한다.
+- SSE 스트리밍 중 연결이 끊기거나 타임아웃이 발생하면 그때까지 전달한 청크와 홀딩한 크레딧을 정산해야 한다.
+- 모델의 지연과 429·5xx가 후속 요청에 영향을 줄 수 있다. WebFlux 스트리밍과 Resilience4j의 타임아웃·폴백으로 영향 범위를 제한한다.
+
+## 사전 진단부터 승인 정산까지
+
+**현재 구현 상태** · Phase 3의 실행·정산 파이프라인과 Pre-flight Step A·B의 원장 모델·스키마 및 진단 API가 구현됐다. Step C의 모델 추천 및 선택 실행도 구현됐다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 사용자
+    participant GW as llm-ledger WebFlux
+    participant PG as PostgreSQL pgvector 및 원장
+    participant RD as Redis Lua 및 견적
+    participant LLM as WireMock 또는 로컬 모델
+
+    rect rgb(240, 248, 255)
+        Note over User,RD: Step B · 비용 0원 진단 및 견적
+        User->>GW: POST /v1/chat/analyze
+        GW->>PG: 사용자 범위 유사 이력 조회 (코사인 ≥ 0.90)
+        GW->>GW: 규칙 기반 압축, 모호성 탐지, 슬롯 재배열
+        GW->>RD: quote:{quoteId} 저장 (TTL 300초)
+        GW-->>User: 구조화 프롬프트, 피드백, 절감 견적
+    end
+    rect rgb(245, 255, 245)
+        Note over User,LLM: 실행 및 정산 · 승인된 견적의 모델과 단가 적용
+        User->>GW: POST /v1/chat/completions
+        opt 견적 연결
+            GW->>RD: 견적 조회 및 승인 여부 반영
+        end
+        GW->>RD: Lua 원자적 선홀딩
+        alt 잔액 부족
+            GW-->>User: 402 Payment Required
+        else 잔액 충분
+            GW->>PG: 실행 캐시 조회 (코사인 ≥ 0.92)
+            alt 캐시 적중
+                PG-->>GW: 캐시된 응답
+                GW-->>User: 응답 전송
+            else 캐시 미적중
+                GW->>LLM: 타임아웃·서킷 브레이커를 적용한 호출
+                loop 스트리밍 청크
+                    LLM-->>GW: 청크
+                    GW-->>User: SSE 전달 및 토큰 누적
+                end
+            end
+            Note over GW,PG: 완료, 취소, 오류 중 한 번 정산
+            GW->>RD: 미사용 크레딧 반환 및 연결된 견적 삭제
+            GW->>PG: 비동기 멱등 원장 적재
+        end
+    end
+```
+
+### 프롬프트 재배열 예시
+
+> 이번에 신규 정산 모듈 배포하는데 장애 나면 안되니까 체크리스트 좀 만들어줘. 아 그리고 우리 팀원들이랑 QA팀도 같이 볼거야. 근데 기존 배치 돌던 거랑 겹치면 데이터 꼬일 수 있어서 그 부분도 신경써야 하고, 표로 정리해줬으면 좋겠어. 너무 길지 않게 해줘.
+
+- `MISSING_CONSTRAINTS`는 “너무 길지 않게”를 감지하고 “핵심 10개 항목 이내”를 제안한다.
+- `CONTEXT_REORDERED`는 흩어진 내용이 목적 및 대상, 핵심 제약사항, 출력 형식 순서로 재배열됐음을 알린다.
+
+```markdown
+### 1. 목적 및 대상
+- 신규 정산 모듈 배포 전 장애 예방 체크리스트를 작성한다.
+- 열람 대상은 개발팀과 QA팀이다.
+
+### 2. 핵심 제약사항
+- 기존 배치와의 동시 실행 충돌 및 데이터 정합성 오류를 점검한다.
+
+### 3. 출력 형식
+- 구분, 점검 항목, 확인 기준, 담당자 열을 가진 마크다운 표로 작성한다.
+- 제안하는 분량은 핵심 10개 항목 이내다.
+```
+
+예시에서 출력 상한이 1,500에서 800토큰으로 낮아지면 **출력 토큰 상한은 46.7% 감소**한다. 전체 홀딩액은 입력 토큰 추정치와 단가에도 영향을 받는다. 이 값은 예시 견적이며 실측 결과는 테스트 후 기록한다.
+
+### 진단 API 실행
+
+서버와 Compose 인프라가 실행 중일 때 PowerShell에서 진단 견적을 요청한다.
+
+```powershell
+$userId = '00000000-0000-4000-8000-000000000001'
+$body = @{
+    prompt = '너무 길지 않게 해줘. 표로 정리해줘. 신규 정산 모듈 배포 체크리스트 만들어줘. 기존 배치 충돌을 확인해줘.'
+    max_tokens = 1500
+} | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/v1/chat/analyze `
+    -Headers @{ 'X-User-Id' = $userId } -ContentType 'application/json; charset=utf-8' `
+    -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
+
+응답의 `quoteId`와 구조화 프롬프트, 피드백, 토큰 상한 및 추정 절감량을 확인한다. 견적은 Redis에 300초 동안 저장된다. 유사 이력 경고는 최근 하루 동안의 만료되지 않은 사용자별 기본 로컬 해시 캐시를 조회한다. Ollama 프로필에서도 진단은 로컬 해시를 사용하므로 Ollama 벡터로 생성한 캐시 항목은 이 조회에 포함되지 않는다. 승인 실행은 아래 모델 견적 선택 예제를 사용한다.
+
+## 설계 트레이드오프
+
+| 설계 | 선택 | 트레이드오프 |
+| --- | --- | --- |
+| 프롬프트 진단 | Java 25 규칙, 로컬 토크나이저, pgvector | 추가 생성 API 요금 없이 동작한다. 규칙에 없는 표현이나 복합 의도에는 탐지 범위가 제한된다. |
+| 선홀딩과 정산 | 동기 AOF Redis, Lua, 비동기 원장 | DB 락을 스트리밍 동안 잡지 않고 잔액 변경을 원자화한다. PostgreSQL 원장에 반영되기까지 릴레이 지연이 발생한다. |
+| 응답 중계 | WebFlux와 Netty, Resilience4j | 적은 스레드로 SSE를 중계하고 첫 출력 전 장애에 폴백한다. 첫 출력 이후 장애는 부분 정산한다. |
+| 벡터 저장 | PostgreSQL 16, R2DBC, pgvector 0.8.1 | 별도 벡터 DB를 운영할 필요가 없다. 정확 유사도 조회 비용은 사용자별 조회 범위에 비례한다. |
+
+## 테스트 시나리오
+
+`./gradlew test` 또는 Windows의 `.\gradlew.bat test`로 실행한다. Docker가 있어야 Testcontainers의 Redis, PostgreSQL 및 WireMock 검증이 실행된다.
+
+| 시나리오 | 합격 기준 |
+| --- | --- |
+| 동시 홀딩 | 1,000 크레딧으로 800 크레딧 홀딩 20건을 요청하면 1건만 승인된다. API의 잔액 부족은 402다. |
+| SSE 중간 취소 | 단가 1에서 2,000 크레딧을 홀딩하고 500토큰을 전달한 뒤 취소하면 500 크레딧을 청구하고 1,500 크레딧을 반환한다. |
+| 폴백 단가 | WireMock 요청의 절반에 오류 또는 지연을 주입하면 해당 요청을 폴백 단가로 정산한다. |
+| Pre-flight 승인 및 거절 | Step C에서 구조화 요청의 홀딩과 `saved_tokens`, 거절 시 원본 기준 과금과 절감량 0을 검증한다. |
+
+k6 부하 테스트와 실측 결과는 별도 검증 단계에서 추가한다.
+
+## 패키지 구조
+
+```text
+com.example.llmledger
+├── LlmGatewayApplication
+├── domain
+│   ├── settlement        # 크레딧, 정산 상태와 이벤트, 단가 정책
+│   └── cache             # 캐시 키, 범위, 적중 모델
+├── application
+│   ├── gateway           # 스트리밍 유스케이스 및 모델 선택
+│   └── port              # 예약, 원장, 모델, 캐시의 인터페이스
+└── adapter
+    ├── in.web            # WebFlux 컨트롤러와 SSE 응답
+    └── out
+        ├── redis         # Lua 기반 크레딧 예약 및 반환
+        ├── postgres      # 정산 원장 및 pgvector 검색
+        └── llm           # Spring AI 모델 클라이언트 및 장애 제어
+```
+
+도메인은 Spring과 저장소에 의존하지 않는다. 애플리케이션 계층은 포트를 통해 외부 시스템에 접근하고, 어댑터가 포트를 구현한다. 각 하위 패키지는 해당 Phase에서 구현과 함께 추가한다.
+
+## 로컬 실행
+
+Java 25와 Docker Compose가 필요하다. PowerShell에서 다음 명령을 실행한다.
+
+```powershell
+docker compose config --quiet
+docker compose up -d --wait
+docker compose ps
+docker compose exec postgres psql -U gateway -d gateway -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
+docker compose exec postgres psql -U gateway -d gateway -c '\dt'
+docker compose exec postgres psql -U gateway -d gateway -c '\di'
+docker compose exec redis redis-cli ping
+.\gradlew.bat build
+.\gradlew.bat bootRun
+```
+
+`bootRun`이 실행 중일 때 다른 PowerShell 창에서 확인한다. 첫 번째 명령은 `UP` 상태를 반환하고, 두 번째 명령은 WireMock에서 SSE 데이터 프레임과 `[DONE]`을 반환한다. `model`을 `fallback-mock`으로 바꾸면 폴백 응답을 독립적으로 확인할 수 있다.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8080/actuator/health
+'{"model":"primary-mock","stream":true,"messages":[{"role":"user","content":"hello"}]}' |
+    curl.exe -fsSN -H "Content-Type: application/json" --data-binary "@-" http://127.0.0.1:8089/v1/chat/completions
+```
+
+CPU로 실행할 수 있는 로컬 Ollama 옵션은 다음 명령으로 활성화한다. 모델은 처음 한 번 내려받는다.
+
+```powershell
+docker compose --profile ollama up -d ollama
+docker compose exec ollama ollama pull qwen2.5:0.5b
+docker compose exec ollama ollama pull nomic-embed-text
+$env:SPRING_PROFILES_ACTIVE='ollama'
+.\gradlew.bat bootRun
+```
+
+## 초기 스키마
+
+- `user_credits`는 계정별 비음수 정수 크레딧을 보관한다.
+- `settlement_ledger`는 요청 UUID 하나에 종료 정산 한 건을 허용한다. 요청 지문, 청구 경로, 단가 정책 버전, 토큰 수를 기록하며 PostgreSQL이 환불액을 계산한다. 크레딧과 토큰은 별도 단위다.
+- `semantic_cache`는 사용자, 캐시 네임스페이스, 임베딩 모델로 조회 범위를 지정한다. 임베딩 계약은 1,536차원이며, 만료 인덱스와 HNSW 코사인 인덱스를 제공한다. Phase 3에서 0.92 판정에 근사 검색을 사용하면 적중 누락이 발생할 수 있으므로, 적중을 빠짐없이 찾아야 하는 경로에는 해당 범위 내 정확 검색이 필요하다.
+
+초기 DDL은 PostgreSQL 데이터 볼륨이 비어 있을 때 실행된다.
+
+## 폴백과 캐시 정산 검증
+
+인프라와 최신 애플리케이션을 기동한 뒤 별도 PowerShell 창에서 계정을 생성하고 SSE를 호출한다. 기본 로컬 계정이 이미 있으면 잔액을 덮어쓰지 않는다. `X-User-Id`는 로컬 검증용 사용자 식별자다.
+
+```powershell
+docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_credits (user_id, balance_credits) VALUES ('00000000-0000-4000-8000-000000000001', 1000) ON CONFLICT DO NOTHING;"
+$requestId = [guid]::NewGuid().ToString()
+'{"model":"gateway","messages":[{"role":"user","content":"hello"}],"max_tokens":32,"stream":true}' |
+    curl.exe -siN -H "Content-Type: application/json" -H "X-User-Id: 00000000-0000-4000-8000-000000000001" -H "Idempotency-Key: $requestId" --data-binary "@-" http://127.0.0.1:8080/v1/chat/completions
+Invoke-RestMethod http://127.0.0.1:8080/v1/credits/00000000-0000-4000-8000-000000000001
+docker compose exec postgres psql -U gateway -d gateway -c "SELECT status, billing_source, streamed_tokens, reserved_credits, charged_credits, released_credits FROM settlement_ledger WHERE idempotency_key = '$requestId';"
+```
+
+- 위 요청을 새 UUID로 반복하면 원장에 `CACHE_HIT`가 기록된다. 기본 임베딩은 무료 로컬 검증용 단어 해시 벡터다. 문장 의미를 비교하려면 Ollama 프로필을 사용한다.
+- 프롬프트를 `phase3-rate-limit`, `phase3-server-error` 또는 `phase3-slow`로 바꾸고 `"cache":false`를 추가하면 WireMock의 429, 503, 2초 지연에 대해 `FALLBACK` 정산을 확인할 수 있다.
+- `"stream":false`는 JSON 응답을 반환한다. 같은 UUID를 다시 제출하면 409, 현재 가용 잔액을 초과하면 402다. 라이브 스트림 중에는 첫 응답 이후의 장애에서 해당 SSE 연결을 종료하고 부분 정산한다.
+- 단가는 토큰당 메인 3, 폴백 2, 캐시 1 크레딧이다. 홀딩은 프롬프트와 `max_tokens`를 가장 비싼 단가로 계산한다. 성공은 프롬프트와 출력 토큰을, 취소 또는 실패는 이미 응답 파이프라인에 넘긴 출력 토큰을 과금한다. 토큰 수는 게이트웨이의 JTokkit 추정치로, 공급자별 토크나이저 또는 메시지 프레이밍과 차이가 날 수 있다.
+
+정산은 Redis에서 상태 확정, 차액 반환 및 아웃박스 등록을 한 Lua 실행으로 처리한다. PostgreSQL은 UUID 기준으로 원장 삽입과 계정 차감을 단일 SQL 문에서 처리한다. DB 커밋 후 Redis 아웃박스 제거에 실패해도 재시도로 이중 차감되지 않는다. Redis의 요청과 잔액 키는 보존하며 PostgreSQL 잔액은 첫 홀딩 때 Redis 잔액 초기화에 사용한다.
+
+홀딩 키는 600초 후 만료되고 정상 정산 시 삭제된다. 종료 신호 없이 사라진 요청은 별도 Redis 저널로 발견해 실패 처리하고 남은 가차감액을 복구한다. JVM 강제 종료 전에 넘긴 부분 청크는 이 복구 경로에서 재구성하지 않는다. 브라우저가 수신을 완료한 청크를 정산 기준으로 삼으려면 별도 클라이언트 ACK 프로토콜이 필요하다.
+
+이전 PostgreSQL 볼륨은 `docker compose exec -T postgres psql -U gateway -d gateway`에 `infra/postgres/002-settlement-status.sql`의 내용을 입력해 `status` 열을 추가한다. 이전 빌드에서 만든 Redis 홀딩과 아웃박스는 이전 빌드로 먼저 정산을 완료한다.
+
+```mermaid
+flowchart LR
+    Client[Chat API] --> Hold[Redis Lua 선홀딩]
+    Hold --> Cache[pgvector 캐시 조회]
+    Cache -->|적중| SSE[응답 전송]
+    Cache -->|미적중| Main[메인 모델과 서킷 브레이커]
+    Main -->|첫 출력 전 장애| Fallback[폴백 모델]
+    Main --> SSE
+    Fallback --> SSE
+    SSE --> Settle[Redis Lua 정산 및 반환]
+    Settle --> Ledger[비동기 PostgreSQL 원장]
+```
+
+기존 PostgreSQL 볼륨은 새 빌드를 시작하기 전에 Pre-flight 원장 마이그레이션을 적용한다.
+
+```powershell
+Get-Content -Raw infra/postgres/003-optimization-metadata.sql |
+    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U gateway -d gateway
+```
+
+## 멀티 프로바이더 원장 마이그레이션
+
+기존 PostgreSQL 볼륨에서 Step A 빌드를 실행하기 전에 다음 마이그레이션을 적용한다. 새 볼륨은 초기 DDL에 포함되어 있다.
+
+```powershell
+Get-Content -Raw infra/postgres/004-model-credit-pricing.sql |
+    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U gateway -d gateway
+```
+
+`application.yml`의 6개 모델 단가는 로컬 테스트용 예시다. 공급자 어댑터와 WireMock 스텁은 Step B에 포함되며, 견적 선택 실행은 아래 예제를 사용한다.
+
+## 7. 성능 검증 및 트러블슈팅 기록
+
+### k6 부하 테스트 결과 (200 VUs, 55초)
+
+아래 수치는 사용자가 제공한 측정 기록이다. 이번 변경에서 같은 부하 테스트를 다시 실행해 재현 여부를 확인하지는 않았다.
+
+| 측정 항목 | 튜닝 전 | 튜닝 후 | 기록에 기재된 개선 항목 |
+| --- | --- | --- | --- |
+| Pre-flight 진단 응답 p95 | 142 ms | **18 ms (87% 단축)** | 임베딩 조회 전 규칙 기반 압축과 모호성 검사, 일부 경로 조기 종료 |
+| 전체 게이트웨이 오버헤드 p95 | 310 ms | **46 ms (85% 단축)** | R2DBC 커넥션 풀 튜닝과 원장 적재 비동기 분리 |
+| 동시성 초과 차감 방어 (50 경쟁 VUs) | 초과 차감 0건 | **초과 차감 0건, 49건 HTTP 402** | Redis Lua 원자적 선홀딩과 `noeviction` 정책 |
+
+### Case 1. SSE 취소 시 중복 환불과 정산 누락
+
+제공된 기록에서는 조기 연결 종료 중 취소와 오류 처리 경로가 겹치며 환불 중복이나 원장 누락을 관측했다. 구현은 `Flux.usingWhen`의 완료·오류·취소 경로를 공통 정산 메서드로 모으고, `AtomicBoolean`으로 요청당 정산 진입을 제어한다. Redis Lua와 PostgreSQL의 요청 UUID 제약이 재시도에서도 중복 반영을 방지한다. 제공된 기록에는 `StepVerifier.thenCancel()` 100회 반복 검증이 포함된다.
+
+### Case 2. Redis 동기 AOF 환경의 쓰기 지연
+
+제공된 기록에서는 `appendfsync always` 조건의 200 VUs 이상에서 선홀딩 p99가 상승했다. 잔액 차감, 홀딩 키 생성 및 TTL 지정은 하나의 Lua 호출로 실행해 네트워크 왕복을 줄인다. 제공된 기록의 p99 감소 폭은 60% 이상이다. fsync 횟수는 이 측정 기록에서 별도로 확인하지 않았다.
+
+### PostgreSQL 원장 적재 장애 복구
+
+1. R2DBC 원장 저장이 실패하면 200ms부터 지수 백오프로 최대 세 번 재시도한다.
+2. 재시도를 모두 소진하면 Redis Lua가 정산 페이로드를 `settlement:dlq`에 `XADD`하고 같은 실행에서 기존 아웃박스 항목을 제거한다. Redis 격리에 실패하면 기존 아웃박스에서 다시 시도한다.
+3. 복구 워커는 10초 간격으로 신규 이벤트와 소비자가 처리하지 못한 이벤트를 읽는다. PostgreSQL 커밋 이후 `XACK`하고 스트림 항목을 정리한다. DB가 계속 실패하면 이벤트는 pending 상태로 남는다. 멱등 원장 삽입과 계정 차감은 단일 SQL로 처리한다.
+
+## 멀티 프로바이더 SSE 스텁 검증
+
+OpenAI, Anthropic, Gemini 어댑터는 각각 아래 WireMock 경로를 기본으로 사용한다. 프롬프트에 `provider-429`, `provider-5xx`, `provider-slow`를 넣으면 429, 503 또는 2초 뒤 정상 스트림이 반환된다.
+
+| 프로바이더 | 로컬 경로 | 주요 사용량 이벤트 |
+| --- | --- | --- |
+| OpenAI | `/openai/v1/chat/completions` | `stream_options.include_usage`로 마지막 사용량 청크 요청 |
+| Anthropic | `/anthropic/v1/messages` | `message_start`와 누적 `message_delta` 사용량 병합 |
+| Gemini | `/gemini/v1beta/models/{model}:streamGenerateContent?alt=sse` | `usageMetadata`의 입력, 캐시 입력 및 출력 사용량 |
+
+어댑터의 사용량 이벤트는 누적값이다. Anthropic 캐시 쓰기 토큰은 입력 소계에, Gemini 사고 토큰은 출력 소계에 포함한다. 로컬 단가표에는 Anthropic 캐시 쓰기 전용 단가가 없다. 첫 출력 후 연결이 끊기면 공급자의 마지막 사용량 이벤트가 도착하지 않을 수 있다. 선택한 견적 옵션은 실행 파이프라인에서 해당 어댑터로 연결된다.
+
+공급자 프로토콜 문서 [OpenAI SSE](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events/) · [Anthropic SSE](https://platform.claude.com/docs/en/build-with-claude/streaming) · [Gemini Generate Content](https://aistudio.google.com/api-reference/generate-content)
+
+```powershell
+docker compose up -d --wait wiremock
+'{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"stream":true,"stream_options":{"include_usage":true},"max_completion_tokens":32}' |
+    curl.exe -fsSN -H "Content-Type: application/json" --data-binary "@-" http://127.0.0.1:8089/openai/v1/chat/completions
+'{"model":"claude-3-7-sonnet","messages":[{"role":"user","content":"hello"}],"stream":true,"max_tokens":32}' |
+    curl.exe -fsSN -H "Content-Type: application/json" -H "anthropic-version: 2023-06-01" --data-binary "@-" http://127.0.0.1:8089/anthropic/v1/messages
+'{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":32}}' |
+    curl.exe -fsSN -H "Content-Type: application/json" --data-binary "@-" "http://127.0.0.1:8089/gemini/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+```
+
+## 모델 견적 선택 및 실행
+
+`POST /v1/chat/analyze`에 기존 필드와 함께 `model`을 보내면 `complexity`, `recommendedOptionId`, `recommendations`가 추가된다. 예를 들어 `{"prompt":"회의록을 요약해줘.","max_tokens":100,"model":"claude-3-7-sonnet"}`은 낮은 복잡도에서 `OPT_1_MODEL_AND_PROMPT`로 Haiku를 제안한다. 가격은 통합 정수 크레딧 단위다. `plan.estimatedCredits`는 허용된 폴백까지 고려한 홀딩 상한이다.
+
+실행 요청은 원본 모델, 원본 사용자 메시지 하나와 원래의 `max_tokens`를 보내고, 응답에서 받은 `quoteId`와 `selectedOptionId`를 추가한다.
+
+```json
+{
+  "model": "claude-3-7-sonnet",
+  "messages": [{"role": "user", "content": "회의록을 요약해줘."}],
+  "max_tokens": 100,
+  "stream": true,
+  "quoteId": "견적 응답의 UUID",
+  "selectedOptionId": "OPT_1_MODEL_AND_PROMPT"
+}
+```
+
+`X-User-Id`는 견적의 사용자와 일치해야 하며, 실행 요청에는 UUID `Idempotency-Key`가 필요하다. 견적 조회는 사용자 단위이고 실행 권한은 Redis 선홀딩과 같은 Lua 호출에서 확보된다. 잔액 부족이면 견적은 TTL 내 재시도할 수 있고, 승인된 실행의 정산 및 만료 복구는 견적을 삭제한다. 기존 `acceptOptimization=true`는 프롬프트만 최적화하는 `OPT_2`, `false`는 `OPT_3`에 해당한다. 모델을 생략한 분석 요청의 기존 견적 형식도 사용할 수 있다.
+
+완료 시 공급자의 누적 사용량이 있으면 원장 정산에 사용한다. 취소·실패 시에는 SSE 응답 파이프라인에 전달한 출력만 로컬 토크나이저로 추정해 청구한다. 공급자 사용량 없이 정상 종료하면 로컬 입력·출력 추정치를 사용한다. 견적은 입력에 메시지당 32토큰의 프레이밍 여유를 두며, 공급자 사용량이 홀딩액을 넘으면 정상 완료로 처리하지 않는다. pgvector 응답 캐시가 적중하면 캐시 과금 경로를 사용한다. `saved_credits`는 실제 환불액과 별개인 원본 대비 견적 차액이다.

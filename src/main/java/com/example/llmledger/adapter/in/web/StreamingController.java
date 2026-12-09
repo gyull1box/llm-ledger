@@ -1,0 +1,161 @@
+package com.example.llmledger.adapter.in.web;
+
+import com.example.llmledger.application.gateway.Gateway;
+import com.example.llmledger.application.gateway.CompletionExecution;
+import com.example.llmledger.domain.preflight.RoutingOption.Id;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.example.llmledger.application.gateway.ChatInput;
+import com.example.llmledger.application.gateway.ModelRouter;
+import com.example.llmledger.application.gateway.StreamingSettlement.ReservationRejected;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+import java.time.Instant;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
+
+@RestController
+public final class StreamingController {
+    private final Gateway gateway;
+    private final CompletionExecution execution;
+    private final JsonMapper json = JsonMapper.builder().build();
+
+    public StreamingController(Gateway gateway) {
+        this(gateway, null);
+    }
+
+    @Autowired
+    public StreamingController(Gateway gateway, CompletionExecution execution) {
+        this.gateway = gateway;
+        this.execution = execution;
+    }
+
+    @PostMapping(path = "/api/v1/chat/stream", consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> stream(
+            @RequestHeader("Idempotency-Key") UUID requestId,
+            @RequestHeader("X-User-Id") UUID userId,
+            @RequestBody StreamRequest request) {
+        if (request.prompt() == null || request.prompt().isBlank() || request.prompt().length() > 8192
+                || request.maxTokens() < 1 || request.maxTokens() > 4096) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "prompt and maxTokens (1-4096) are required");
+        }
+
+        return httpErrors(gateway.stream(requestId, userId, requestHash(request), request.prompt(), request.maxTokens()))
+            .map(text -> ServerSentEvent.builder(text).build());
+    }
+
+    @PostMapping(path = "/v1/chat/completions", consumes = MediaType.APPLICATION_JSON_VALUE,
+        produces = {MediaType.APPLICATION_JSON_VALUE, MediaType.TEXT_EVENT_STREAM_VALUE})
+    public Mono<ResponseEntity<?>> complete(
+            @RequestHeader("Idempotency-Key") UUID requestId,
+            @RequestHeader("X-User-Id") UUID userId,
+            @RequestBody CompletionRequest request) {
+        if (request.model() == null || request.model().isBlank() || request.messages() == null
+                || request.messages().isEmpty() || request.messages().size() > 32
+                || request.maxTokens() < 1 || request.maxTokens() > 4096
+                || request.messages().stream().anyMatch(StreamingController::invalidTurn)
+                || request.messages().stream().mapToLong(turn -> turn.content().length()).sum() > 8192) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid model, messages or max_tokens");
+        }
+
+        String completionId = "chatcmpl-" + requestId;
+        long created = Instant.now().getEpochSecond();
+        String hash = request.quoteId() == null && request.selectedOptionId() == null && request.acceptOptimization() == null
+            ? hash(json.writeValueAsString(new OriginalCompletionRequest(request.model(), request.messages(),
+                request.maxTokens(), request.stream(), request.cache())))
+            : hash(json.writeValueAsString(request));
+        var input = new ChatInput(request.messages());
+        boolean cache = !Boolean.FALSE.equals(request.cache());
+        var command = new CompletionExecution.Command(requestId, userId, hash, request.model(), input,
+            request.maxTokens(), cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization());
+        var run = execution == null
+            ? Mono.just(new CompletionExecution.Run(request.model(), gateway.stream(requestId, userId, hash, input, request.maxTokens(), cache)))
+            : execution.resolve(command);
+        return run.onErrorMap(ReservationRejected.class, StreamingController::rejection)
+            .onErrorMap(CompletionExecution.InvalidSelection.class,
+                error -> new ResponseStatusException(HttpStatus.BAD_REQUEST, error.getMessage()))
+            .flatMap(resolved -> response(request.stream(), completionId, created, resolved));
+    }
+
+    private Mono<ResponseEntity<?>> response(boolean stream, String completionId, long created, CompletionExecution.Run run) {
+        var output = httpErrors(run.output());
+        if (stream) {
+            var headers = ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM);
+            var events = output.map(text -> event(new Completion(completionId, "chat.completion.chunk",
+                    created, run.model(), List.of(new Choice(0, null, new Delta(text), null)))))
+                .concatWithValues(event(new Completion(completionId, "chat.completion.chunk",
+                    created, run.model(), List.of(new Choice(0, null, new Delta(null), "stop")))),
+                    ServerSentEvent.builder("[DONE]").build());
+            return Mono.just(headers.body(events));
+        }
+        return output.collect(StringBuilder::new, StringBuilder::append)
+            .map(text -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
+                .body(new Completion(completionId, "chat.completion", created, run.model(),
+                    List.of(new Choice(0, new ChatInput.Turn("assistant", text.toString()), null, "stop")))));
+    }
+
+    private static boolean invalidTurn(ChatInput.Turn turn) {
+        return turn == null || turn.role() == null || turn.content() == null || turn.content().isBlank()
+            || !List.of("system", "user", "assistant").contains(turn.role());
+    }
+
+    private ServerSentEvent<String> event(Completion completion) {
+        return ServerSentEvent.builder(json.writeValueAsString(completion)).build();
+    }
+
+    private static Flux<String> httpErrors(Flux<String> output) {
+        return output
+            .onErrorMap(ReservationRejected.class, StreamingController::rejection)
+            .onErrorMap(ModelRouter::isAvailabilityFailure,
+                error -> new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Chat models unavailable", error));
+    }
+
+    private static ResponseStatusException rejection(ReservationRejected error) {
+        return new ResponseStatusException(switch (error.decision()) {
+            case INSUFFICIENT -> HttpStatus.PAYMENT_REQUIRED;
+            case DUPLICATE, CONFLICT, QUOTE_IN_USE -> HttpStatus.CONFLICT;
+            case QUOTE_EXPIRED -> HttpStatus.GONE;
+            case UNKNOWN_ACCOUNT -> HttpStatus.NOT_FOUND;
+            case ACCEPTED -> HttpStatus.INTERNAL_SERVER_ERROR;
+        }, error.getMessage());
+    }
+
+    private static String requestHash(StreamRequest request) {
+        return hash(request.maxTokens() + "\n" + request.prompt());
+    }
+
+    private static String hash(String input) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException("SHA-256 unavailable", error);
+        }
+    }
+
+    public record StreamRequest(String prompt, int maxTokens) {}
+    public record CompletionRequest(String model, List<ChatInput.Turn> messages,
+                                    @JsonProperty("max_tokens") int maxTokens, boolean stream, Boolean cache,
+                                    UUID quoteId, Id selectedOptionId, Boolean acceptOptimization) {}
+    private record OriginalCompletionRequest(String model, List<ChatInput.Turn> messages,
+                                             @JsonProperty("max_tokens") int maxTokens, boolean stream, Boolean cache) {}
+    public record Completion(String id, String object, long created, String model, List<Choice> choices) {}
+    public record Choice(int index, ChatInput.Turn message, Delta delta,
+                         @JsonProperty("finish_reason") String finishReason) {}
+    public record Delta(String content) {}
+}
