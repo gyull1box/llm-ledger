@@ -24,6 +24,6 @@
 ## Git 커밋 및 단계별 푸시
 
 - 각 Step을 완료하면 Gradle Wrapper의 `test`를 실행한다. 실패한 상태에서는 커밋하지 않는다. 통과한 테스트와 환경 제약으로 건너뛴 테스트를 구분한다.
-- 변경을 논리적 단위로 커밋한다. 제목은 영문 Conventional Commits 형식 `<type>(<scope>): <subject>`을 사용한다. scope는 선택이며 subject는 50자 이내이고 마침표로 끝나지 않는다.
+- 변경을 논리적 단위로 커밋한다. 제목은 Conventional Commits 형식 `<type>(<scope>): <한글 제목>`을 사용한다. 콜론 앞 type과 scope는 영문으로 적고, 콜론 뒤 제목은 자연스러운 한글로 적는다. scope는 선택이며 제목은 50자 이내이고 마침표로 끝나지 않는다. 예시는 `test(perf): 부하 테스트 시나리오 추가`다.
 - type은 `docs`, `infra`, `test`, `feat`, `fix`, `perf`, `refactor` 중 작업에 맞게 고른다. 본문은 한글로 `Why:`, `What:`, `Verified:`를 작성한다. Why는 목적, What은 주요 변경 파일과 동작, Verified는 검증 결과를 담는다. What과 Verified는 글머리표로 구분한다.
 - 여러 단계를 모호한 제목의 커밋으로 묶지 않는다. 각 단계 검증과 커밋 후 지정된 원격 저장소 `https://github.com/gyull1box/llm-ledger.git`에 푸시하고 원격 브랜치의 SHA를 확인한다. 원격이 진전된 경우 일반 푸시의 거부 결과를 확인한 뒤 양쪽 이력을 검토한다.
