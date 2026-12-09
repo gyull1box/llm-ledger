@@ -1,0 +1,94 @@
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: llm-gateway
+  main:
+    web-application-type: reactive
+  r2dbc:
+    url: ${R2DBC_URL:r2dbc:postgresql://127.0.0.1:5432/gateway}
+    username: ${POSTGRES_USER:gateway}
+    password: ${POSTGRES_PASSWORD:gateway-local}
+  data:
+    redis:
+      url: ${REDIS_URL:redis://127.0.0.1:6379}
+  sql:
+    init:
+      mode: never
+  ai:
+    model:
+      chat: none
+      embedding: none
+      decision: none
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+    openai:
+      base-url: ${OPENAI_BASE_URL:http://127.0.0.1:8089/v1}
+      api-key: ${OPENAI_API_KEY:wiremock-local}
+      chat:
+        options:
+          model: ${OPENAI_CHAT_MODEL:primary-mock}
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
+      chat:
+        options:
+          model: ${OLLAMA_CHAT_MODEL:qwen2.5:0.5b}
+
+gateway:
+  providers:
+    openai-url: ${GATEWAY_OPENAI_URL:http://127.0.0.1:8089/openai}
+    anthropic-url: ${GATEWAY_ANTHROPIC_URL:http://127.0.0.1:8089/anthropic}
+    gemini-url: ${GATEWAY_GEMINI_URL:http://127.0.0.1:8089/gemini}
+  model-pricing:
+    version: local-fixture-v1
+    models:
+      - model: gpt-4o
+        provider: openai
+        input-unit-price: 2500
+        output-unit-price: 10000
+        cached-input-unit-price: 1250
+      - model: gpt-4o-mini
+        provider: openai
+        input-unit-price: 150
+        output-unit-price: 600
+        cached-input-unit-price: 75
+      - model: claude-3-7-sonnet
+        provider: anthropic
+        input-unit-price: 3000
+        output-unit-price: 15000
+        cached-input-unit-price: 300
+      - model: claude-3-5-haiku
+        provider: anthropic
+        input-unit-price: 800
+        output-unit-price: 4000
+        cached-input-unit-price: 80
+      - model: gemini-2.5-pro
+        provider: gemini
+        input-unit-price: 1250
+        output-unit-price: 10000
+        cached-input-unit-price: 125
+      - model: gemini-2.5-flash
+        provider: gemini
+        input-unit-price: 300
+        output-unit-price: 2500
+        cached-input-unit-price: 30
+  primary-timeout: ${GATEWAY_PRIMARY_TIMEOUT:750ms}
+  fallback:
+    provider: ${GATEWAY_FALLBACK_PROVIDER:wiremock}
+    wiremock-url: ${GATEWAY_FALLBACK_URL:http://127.0.0.1:8089/v1}
+    wiremock-model: ${GATEWAY_FALLBACK_MODEL:fallback-mock}
+    timeout: ${GATEWAY_FALLBACK_TIMEOUT:10s}
+  embedding:
+    provider: ${GATEWAY_EMBEDDING_PROVIDER:hash}
+    ollama-model: ${GATEWAY_EMBEDDING_MODEL:nomic-embed-text}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

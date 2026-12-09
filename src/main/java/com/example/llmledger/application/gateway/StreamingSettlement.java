@@ -1,0 +1,105 @@
+package com.example.llmledger.application.gateway;
+
+import com.example.llmledger.application.port.CreditReservations;
+import com.example.llmledger.application.port.CreditReservations.Decision;
+import com.example.llmledger.domain.settlement.Settlement;
+import com.example.llmledger.domain.settlement.Settlement.Hold;
+import com.example.llmledger.domain.settlement.Settlement.Outcome;
+import com.example.llmledger.domain.settlement.Settlement.Pricing;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+public final class StreamingSettlement {
+    private final CreditReservations reservations;
+
+    public StreamingSettlement(CreditReservations reservations) {
+        this.reservations = reservations;
+    }
+
+    public Flux<String> stream(Hold hold, Pricing pricing, Supplier<Flux<Chunk>> upstream) {
+        return streamPriced(hold, pricing, () -> upstream.get().map(chunk -> new PricedChunk(chunk, pricing)));
+    }
+
+    public Flux<String> streamPriced(Hold hold, Pricing pricing, Supplier<Flux<PricedChunk>> upstream) {
+        return streamPriced(hold, pricing, 0, upstream);
+    }
+
+    public Flux<String> streamPriced(Hold hold, Pricing pricing, int promptTokens, Supplier<Flux<PricedChunk>> upstream) {
+        return execute(hold, () -> {
+            var usage = new AtomicReference<>(new Meter(0, pricing, false));
+            return new Execution(Flux.defer(upstream).handle((priced, sink) -> {
+                var before = usage.getAndUpdate(meter -> meter.admit(priced, hold));
+                if (!before.closed()) {
+                    sink.next(priced.chunk().text());
+                }
+            }), outcome -> {
+                var meter = usage.getAndUpdate(old -> new Meter(old.tokens(), old.pricing(), true));
+                long input = outcome instanceof Outcome.Completed && meter.tokens() > 0 ? promptTokens : 0;
+                return new Settlement(hold, outcome, meter.tokens(),
+                    (input + meter.tokens()) * meter.pricing().creditsPerToken(), meter.pricing());
+            });
+        });
+    }
+
+    Flux<String> execute(Hold hold, Supplier<Execution> factory) {
+        return Flux.usingWhen(
+            Mono.fromSupplier(() -> new Session(Mono.defer(() -> reservations.reserve(hold)).cache(),
+                factory.get(), new AtomicBoolean())),
+            session -> session.reservation().flatMapMany(decision -> decision == Decision.ACCEPTED
+                ? session.execution().output() : Flux.error(new ReservationRejected(decision))),
+            session -> settle(session, new Outcome.Completed()),
+            (session, error) -> settle(session, new Outcome.Failed()),
+            session -> settle(session, new Outcome.Cancelled())
+        );
+    }
+
+    private Mono<Void> settle(Session session, Outcome outcome) {
+        if (!session.finished().compareAndSet(false, true)) {
+            return Mono.empty();
+        }
+        // The same cached result covers cancellation while Redis is still replying.
+        return session.reservation().onErrorComplete()
+            .filter(decision -> decision == Decision.ACCEPTED)
+            .flatMap(ignored -> reservations.settle(session.execution().settlement().apply(outcome)));
+    }
+
+    record Execution(Flux<String> output, Function<Outcome, Settlement> settlement) {}
+
+    private record Session(Mono<Decision> reservation, Execution execution, AtomicBoolean finished) {}
+
+    private record Meter(long tokens, Pricing pricing, boolean closed) {
+        Meter admit(PricedChunk priced, Hold hold) {
+            if (closed) {
+                return this;
+            }
+            if (tokens > 0 && !priced.pricing().equals(pricing)) {
+                throw new IllegalStateException("Cannot switch pricing after output");
+            }
+            long added = priced.chunk().tokens();
+            if (added <= 0 || added > hold.reservedCredits() / priced.pricing().creditsPerToken() - tokens) {
+                throw new IllegalStateException("Output exceeds reserved token budget");
+            }
+            return new Meter(tokens + added, priced.pricing(), false);
+        }
+    }
+
+    public record Chunk(String text, long tokens) {}
+    public record PricedChunk(Chunk chunk, Pricing pricing) {}
+
+    public static final class ReservationRejected extends RuntimeException {
+        private final Decision decision;
+
+        public ReservationRejected(Decision decision) {
+            super("Credit reservation rejected: " + decision);
+            this.decision = decision;
+        }
+
+        public Decision decision() {
+            return decision;
+        }
+    }
+}

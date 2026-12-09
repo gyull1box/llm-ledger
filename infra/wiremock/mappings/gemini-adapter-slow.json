@@ -1,0 +1,29 @@
+{
+  "name": "gemini provider slow",
+  "priority": 1,
+  "request": {
+    "method": "POST",
+    "urlPathPattern": "/gemini/v1beta/models/[^/]+:streamGenerateContent",
+    "queryParameters": {
+      "alt": {
+        "equalTo": "sse"
+      }
+    },
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": "$.contents[0]"
+      },
+      {
+        "contains": "provider-slow"
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/event-stream"
+    },
+    "body": "data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hidden thought\",\"thought\":true},{\"text\":\"gemini\"}]}}]}\n\ndata: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\" local\"}]},\"finishReason\":\"STOP\"}]}\n\ndata: {\"usageMetadata\":{\"promptTokenCount\":20,\"cachedContentTokenCount\":6,\"candidatesTokenCount\":3,\"thoughtsTokenCount\":2,\"totalTokenCount\":25}}\n\n",
+    "fixedDelayMilliseconds": 2000
+  }
+}

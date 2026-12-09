@@ -1,0 +1,29 @@
+{
+  "name": "primary-mock SSE",
+  "priority": 10,
+  "request": {
+    "method": "POST",
+    "urlPath": "/v1/chat/completions",
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": {
+          "expression": "$.model",
+          "equalTo": "primary-mock"
+        }
+      },
+      {
+        "matchesJsonPath": {
+          "expression": "$.stream",
+          "equalTo": "true"
+        }
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/event-stream"
+    },
+    "body": "data: {\"id\":\"chatcmpl-local\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"primary-mock\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-local\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"primary-mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" from primary-mock\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-local\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"primary-mock\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+  }
+}
