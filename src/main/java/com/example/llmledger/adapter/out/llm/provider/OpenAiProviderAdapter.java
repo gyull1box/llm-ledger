@@ -16,9 +16,12 @@ public final class OpenAiProviderAdapter implements LlmProviderAdapter {
     private final WebClient client;
     private final ProviderSseClient sse;
 
-    public OpenAiProviderAdapter(ProviderSseClient sse, @Value("${gateway.providers.openai-url}") String url) {
+    public OpenAiProviderAdapter(ProviderSseClient sse,
+            @Value("${gateway.providers.openai-url}") String url,
+            @Value("${gateway.providers.openai-live}") boolean live,
+            @Value("${gateway.providers.openai-api-key}") String apiKey) {
         this.sse = sse;
-        this.client = WebClient.builder().baseUrl(url).build();
+        this.client = ProviderHttpClient.builder(provider(), url, live, apiKey).build();
     }
 
     @Override

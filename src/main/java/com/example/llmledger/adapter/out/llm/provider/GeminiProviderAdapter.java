@@ -17,9 +17,12 @@ public final class GeminiProviderAdapter implements LlmProviderAdapter {
     private final WebClient client;
     private final ProviderSseClient sse;
 
-    public GeminiProviderAdapter(ProviderSseClient sse, @Value("${gateway.providers.gemini-url}") String url) {
+    public GeminiProviderAdapter(ProviderSseClient sse,
+            @Value("${gateway.providers.gemini-url}") String url,
+            @Value("${gateway.providers.gemini-live}") boolean live,
+            @Value("${gateway.providers.gemini-api-key}") String apiKey) {
         this.sse = sse;
-        this.client = WebClient.builder().baseUrl(url).build();
+        this.client = ProviderHttpClient.builder(provider(), url, live, apiKey).build();
     }
 
     @Override

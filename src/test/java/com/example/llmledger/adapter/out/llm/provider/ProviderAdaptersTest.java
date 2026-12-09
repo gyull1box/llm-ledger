@@ -149,9 +149,9 @@ class ProviderAdaptersTest {
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/" + provider.code();
         var transport = new ProviderSseClient();
         return switch (provider) {
-            case OPENAI -> new OpenAiProviderAdapter(transport, url);
-            case ANTHROPIC -> new AnthropicProviderAdapter(transport, url);
-            case GEMINI -> new GeminiProviderAdapter(transport, url);
+            case OPENAI -> new OpenAiProviderAdapter(transport, url, false, "unused-local-test-key");
+            case ANTHROPIC -> new AnthropicProviderAdapter(transport, url, false, "unused-local-test-key");
+            case GEMINI -> new GeminiProviderAdapter(transport, url, false, "unused-local-test-key");
         };
     }
 

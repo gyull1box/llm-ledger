@@ -18,9 +18,12 @@ public final class AnthropicProviderAdapter implements LlmProviderAdapter {
     private final WebClient client;
     private final ProviderSseClient sse;
 
-    public AnthropicProviderAdapter(ProviderSseClient sse, @Value("${gateway.providers.anthropic-url}") String url) {
+    public AnthropicProviderAdapter(ProviderSseClient sse,
+            @Value("${gateway.providers.anthropic-url}") String url,
+            @Value("${gateway.providers.anthropic-live}") boolean live,
+            @Value("${gateway.providers.anthropic-api-key}") String apiKey) {
         this.sse = sse;
-        this.client = WebClient.builder().baseUrl(url).defaultHeader("anthropic-version", "2023-06-01").build();
+        this.client = ProviderHttpClient.builder(provider(), url, live, apiKey).build();
     }
 
     @Override

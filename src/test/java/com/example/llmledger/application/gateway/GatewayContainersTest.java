@@ -332,9 +332,9 @@ class GatewayContainersTest {
     void wiremockRoutesNativeProviderFixturesAndRateLimitResponses() {
         var transport = new ProviderSseClient();
         var endpoints = java.util.List.<LlmProviderAdapter>of(
-            new OpenAiProviderAdapter(transport, wiremockUrl + "/openai"),
-            new AnthropicProviderAdapter(transport, wiremockUrl + "/anthropic"),
-            new GeminiProviderAdapter(transport, wiremockUrl + "/gemini"));
+            new OpenAiProviderAdapter(transport, wiremockUrl + "/openai", false, ""),
+            new AnthropicProviderAdapter(transport, wiremockUrl + "/anthropic", false, ""),
+            new GeminiProviderAdapter(transport, wiremockUrl + "/gemini", false, ""));
         var test = Flux.fromIterable(endpoints).concatMap(adapter -> {
             var model = switch (adapter.provider()) {
                 case OPENAI -> "gpt-4o";
@@ -437,9 +437,9 @@ class GatewayContainersTest {
         var quotes = new RedisPromptQuotes(new ReactiveStringRedisTemplate(redisFactory));
         var transport = new ProviderSseClient();
         var metered = new MeteredGateway(reservations, java.util.List.of(
-                new OpenAiProviderAdapter(transport, wiremockUrl + "/openai"),
-                new AnthropicProviderAdapter(transport, wiremockUrl + "/anthropic"),
-                new GeminiProviderAdapter(transport, wiremockUrl + "/gemini")),
+                new OpenAiProviderAdapter(transport, wiremockUrl + "/openai", false, ""),
+                new AnthropicProviderAdapter(transport, wiremockUrl + "/anthropic", false, ""),
+                new GeminiProviderAdapter(transport, wiremockUrl + "/gemini", false, "")),
             new LocalEmbeddings("hash", "unused", wiremockUrl), new SemanticCache(sql),
             Duration.ofSeconds(5), Duration.ofSeconds(5));
         return new MeteredFlow(new PromptPreflight(new PgPromptHistory(sql), quotes, planner),

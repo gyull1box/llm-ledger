@@ -41,8 +41,14 @@ spring:
 
 gateway:
   providers:
+    openai-live: ${GATEWAY_OPENAI_LIVE:false}
+    openai-api-key: ${GATEWAY_OPENAI_API_KEY:}
     openai-url: ${GATEWAY_OPENAI_URL:http://127.0.0.1:8089/openai}
+    anthropic-live: ${GATEWAY_ANTHROPIC_LIVE:false}
+    anthropic-api-key: ${GATEWAY_ANTHROPIC_API_KEY:}
     anthropic-url: ${GATEWAY_ANTHROPIC_URL:http://127.0.0.1:8089/anthropic}
+    gemini-live: ${GATEWAY_GEMINI_LIVE:false}
+    gemini-api-key: ${GATEWAY_GEMINI_API_KEY:}
     gemini-url: ${GATEWAY_GEMINI_URL:http://127.0.0.1:8089/gemini}
   model-pricing:
     version: local-fixture-v1

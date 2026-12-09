@@ -413,3 +413,18 @@ k6 run --quiet load-tests/concurrency.js &&
 3. 진단·완성 요청에 `Authorization: Bearer <token>`과 등록한 `X-User-Id`를 넣는다. 잔액 조회에는 같은 Bearer 토큰과 URL의 사용자 UUID를 사용한다. 토큰이 없거나 유효하지 않으면 `401`, 사용자 UUID가 자격 증명과 일치하지 않으면 `403`을 반환한다. `/actuator/health`는 상태 확인에 사용할 수 있다.
 
 토큰을 교체할 때는 같은 프로젝트·사용자에 새 해시를 추가해 재기동한 뒤 호출 프로젝트를 새 토큰으로 바꾼다. 이전 해시를 제거하고 재기동하면 이전 토큰의 접근이 종료된다.
+
+
+## 선택 사항 · 공급자 실 API 연결
+
+기본값에서는 모든 네이티브 어댑터가 WireMock을 사용한다. 표의 환경 변수를 공급자별로 설정하고 애플리케이션을 재시작하면 해당 어댑터만 공식 HTTPS API를 사용한다. 키는 환경 변수나 비밀 저장소에서 주입한다.
+
+| 공급자 | 활성화 환경 변수 | 키 환경 변수 |
+| --- | --- | --- |
+| OpenAI | `GATEWAY_OPENAI_LIVE=true` | `GATEWAY_OPENAI_API_KEY` |
+| Anthropic | `GATEWAY_ANTHROPIC_LIVE=true` | `GATEWAY_ANTHROPIC_API_KEY` |
+| Gemini | `GATEWAY_GEMINI_LIVE=true` | `GATEWAY_GEMINI_API_KEY` |
+
+Anthropic에는 워크스페이스에 연결된 키를 사용한다. 공급자가 지원하는 모델 ID와 계약 단가를 배포용 `gateway.model-pricing`에 별도로 등록하고 해당 모델로 `/v1/chat/completions`를 호출한다. 기본 카탈로그는 테스트 단가이며, Claude 3.7 Sonnet과 Claude 3.5 Haiku 항목은 로컬 스텁용이다. [Claude 모델 지원 중단 안내](https://platform.claude.com/docs/ko/about-claude/model-deprecations)
+
+처음 연결을 확인할 때는 `"cache": false`를 지정한다. 공유 서버에는 호출 프로젝트 인증도 활성화한다. 실 API 요청에는 공급자 요금이 발생할 수 있다.
