@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.testcontainers.containers.GenericContainer;
@@ -286,8 +287,16 @@ class GatewayContainersTest {
                 assertEquals("45", record.getValue().get("saved_credits"));
             })
             .then(reservations.pending().any(id::equals)).doOnNext(pending -> assertEquals(false, pending))
-            .then(restore)
             .then(worker.recover())
+            .then(streams.range("settlement:dlq", Range.unbounded()).single().flatMap(record ->
+                redis.execute(RedisScript.of("""
+                    redis.call('XCLAIM', KEYS[1], ARGV[1], 'stopped-worker', 0, ARGV[2], 'IDLE', 15000, 'JUSTID')
+                    return 1
+                    """, Long.class), java.util.List.of("settlement:dlq"),
+                    java.util.List.of("settlement-recovery", record.getId().getValue())).single()))
+            .then(restore)
+            .then(new SettlementRecoveryWorker(new SettlementDeadLetters(redis),
+                new SettlementLedgerService(new SettlementLedger(sql))).recover())
             .then(worker.recover())
             .then(streams.size("settlement:dlq")).doOnNext(size -> assertEquals(0L, size))
             .then(streams.pending("settlement:dlq", "settlement-recovery"))

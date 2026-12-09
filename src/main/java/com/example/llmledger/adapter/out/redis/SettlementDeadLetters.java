@@ -2,14 +2,13 @@ package com.example.llmledger.adapter.out.redis;
 
 import com.example.llmledger.domain.settlement.Settlement;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.domain.Range;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
-import org.springframework.data.redis.connection.stream.PendingMessage;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
@@ -20,6 +19,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public final class SettlementDeadLetters {
@@ -29,6 +29,8 @@ public final class SettlementDeadLetters {
     private static final Duration CLAIM_IDLE = Duration.ofSeconds(10);
     private static final RedisScript<Long> PREPARE =
         RedisScript.of(new ClassPathResource("scripts/prepare-settlement-recovery.lua"), Long.class);
+    private static final RedisScript<String> CLAIM =
+        RedisScript.of(new ClassPathResource("scripts/claim-settlement-recovery.lua"), String.class);
     private static final RedisScript<Long> ACKNOWLEDGE =
         RedisScript.of(new ClassPathResource("scripts/acknowledge-settlement-recovery.lua"), Long.class);
 
@@ -36,6 +38,7 @@ public final class SettlementDeadLetters {
     private final ReactiveStreamOperations<String, String, String> stream;
     private final Consumer consumer = Consumer.from(GROUP, UUID.randomUUID().toString());
     private final AtomicReference<String> pendingCursor = new AtomicReference<>("0-0");
+    private final JsonMapper json = JsonMapper.builder().build();
 
     public SettlementDeadLetters(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
@@ -50,14 +53,19 @@ public final class SettlementDeadLetters {
     }
 
     private Flux<MapRecord<String, String, String>> claimPending() {
-        return stream.pending(STREAM, GROUP, Range.rightUnbounded(Range.Bound.exclusive(pendingCursor.get())), BATCH_SIZE)
-            .flatMapMany(page -> {
-                pendingCursor.set(page.size() == BATCH_SIZE ? page.get(page.size() - 1).getIdAsString() : "0-0");
-                var ids = page.stream()
-                    .filter(message -> message.getElapsedTimeSinceLastDelivery().compareTo(CLAIM_IDLE) >= 0)
-                    .map(PendingMessage::getId)
-                    .toArray(RecordId[]::new);
-                return ids.length == 0 ? Flux.empty() : stream.claim(STREAM, GROUP, consumer.getName(), CLAIM_IDLE, ids);
+        return redis.execute(CLAIM, List.of(STREAM), List.of(GROUP, consumer.getName(),
+                Long.toString(CLAIM_IDLE.toMillis()), pendingCursor.get(), Integer.toString(BATCH_SIZE)))
+            .single().flatMapMany(encoded -> {
+                var reply = json.readTree(encoded);
+                pendingCursor.set(reply.get(0).asString());
+                return Flux.fromIterable(reply.get(1)).map(entry -> {
+                    var values = new LinkedHashMap<String, String>();
+                    var fields = entry.get(1);
+                    for (int index = 0; index < fields.size(); index += 2) {
+                        values.put(fields.get(index).asString(), fields.get(index + 1).asString());
+                    }
+                    return MapRecord.create(STREAM, values).withId(RecordId.of(entry.get(0).asString()));
+                });
             });
     }
 
@@ -70,4 +78,3 @@ public final class SettlementDeadLetters {
             List.of(GROUP, record.getId().getValue())).single().then();
     }
 }
-
