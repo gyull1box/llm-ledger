@@ -31,6 +31,7 @@ public final class PromptAnalysisController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid prompt or max_tokens");
         }
         return preflight.analyze(userId, request.prompt(), request.maxTokens(), request.model())
+            .map(PromptQuote::withoutFingerprint)
             .onErrorMap(IllegalArgumentException.class,
                 error -> new ResponseStatusException(HttpStatus.BAD_REQUEST, error.getMessage(), error))
             .onErrorMap(error -> error instanceof DataAccessException || error instanceof TimeoutException,

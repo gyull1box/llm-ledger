@@ -78,6 +78,20 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
+    void masksSensitiveDataBeforeHistoryLookupAndHidesTheInternalFingerprint() {
+        String masked = "연락처 <PHONE_1>, 메일 <EMAIL_1>";
+        var quote = analyze("연락처 010-1234-5678, 메일 pii-test@example.com", 1500, (user, input) -> {
+            assertEquals(masked, input);
+            return Mono.empty();
+        });
+
+        assertEquals(masked, quote.maskedPromptPreview());
+        assertEquals(masked, quote.originalPrompt());
+        assertTrue(types(quote).contains(FeedbackType.PII_MASKED_WARNING));
+        assertNull(quote.originalPromptFingerprint());
+        assertNotNull(stored.get().originalPromptFingerprint());
+    }
+    @Test
     void rejectsInvalidRequestsWithoutLookingUpHistoryOrSavingQuotes() {
         client((user, input) -> Mono.error(new AssertionError("History should not be called")))
             .post().uri("/v1/chat/analyze").header("X-User-Id", USER.toString())

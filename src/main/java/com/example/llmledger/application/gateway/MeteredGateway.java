@@ -63,6 +63,12 @@ public final class MeteredGateway {
 
     public Flux<String> stream(Hold hold, Plan plan, ChatInput input, String requestedModel,
                                String version, long savedCredits, boolean cacheAllowed) {
+        return PiiGuardService.protect(input, cacheAllowed, (masked, allowCache) ->
+            streamMasked(hold, plan, masked, requestedModel, version, savedCredits, allowCache));
+    }
+
+    private Flux<String> streamMasked(Hold hold, Plan plan, ChatInput input, String requestedModel,
+                                      String version, long savedCredits, boolean cacheAllowed) {
         var charge = new ChargeContext(requestedModel, version, savedCredits);
         return settlement.execute(hold, () -> {
             var primary = new Route(plan.tariff(), Pricing.Source.PRIMARY);

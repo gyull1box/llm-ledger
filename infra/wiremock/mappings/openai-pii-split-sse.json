@@ -1,0 +1,38 @@
+{
+  "name": "PII placeholder split across SSE frames",
+  "priority": 2,
+  "request": {
+    "method": "POST",
+    "urlPath": "/openai/v1/chat/completions",
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": {
+          "expression": "$.messages[0].content",
+          "contains": "pii-split-fixture"
+        }
+      },
+      {
+        "matchesJsonPath": {
+          "expression": "$.messages[0].content",
+          "contains": "<PHONE_1>"
+        }
+      },
+      {
+        "matchesJsonPath": {
+          "expression": "$.messages[0].content",
+          "contains": "<EMAIL_1>"
+        }
+      },
+      {
+        "doesNotMatch": ".*(010-1234-5678|pii-test@example\\.com).*"
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "text/event-stream"
+    },
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"연락처는 <PHO\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"NE_1> 및 <EMA\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"IL_1> 입니다.\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n"
+  }
+}

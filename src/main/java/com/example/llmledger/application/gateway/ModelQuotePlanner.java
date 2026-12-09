@@ -35,7 +35,8 @@ public final class ModelQuotePlanner {
             quote.originalMaxTokens(), quote.optimizedMaxTokens(), quote.quality(), estimate, quote.feedback(),
             requestedModel, pricing.version(), complexity, preferred,
             List.of(new RoutingOption.ModelAndPromptOptimized(cheapest, eligible),
-                new RoutingOption.PromptOnlyOptimized(optimized), new RoutingOption.OriginalExecution(original)));
+                new RoutingOption.PromptOnlyOptimized(optimized), new RoutingOption.OriginalExecution(original)),
+            quote.maskedPromptPreview(), quote.originalPromptFingerprint());
     }
 
     public Plan plan(ModelTariff tariff, String prompt, int estimatedInput, int messageCount, int maxTokens) {

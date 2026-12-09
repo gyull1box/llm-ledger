@@ -41,8 +41,11 @@ public final class CompletionExecution {
                 }
                 var tariff = pricing.find(command.model());
                 return Mono.just(tariff.map(rate -> {
-                    var plan = planner.plan(rate, null, metered.inputTokens(command.input()), command.input().messages().size(),
-                        command.maxTokens());
+                    RoutingOption.Plan plan;
+                    try (var session = new PiiMaskingSession(command.input())) {
+                        plan = planner.plan(rate, null, metered.inputTokens(session.maskedInput()),
+                            command.input().messages().size(), command.maxTokens());
+                    }
                     return metered(command, plan, command.input(), pricing.version(), 0, new OptimizationDecision.Skipped());
                 }).orElseGet(() -> legacy(command, command.input(), command.maxTokens(), new OptimizationDecision.Skipped())));
             }
@@ -54,7 +57,7 @@ public final class CompletionExecution {
     }
 
     private Run fromQuote(Command command, PromptQuote quote) {
-        if (command.maxTokens() != quote.originalMaxTokens() || !command.input().equals(ChatInput.text(quote.originalPrompt()))
+        if (command.maxTokens() != quote.originalMaxTokens() || !matchesPrompt(command.input(), quote)
                 || quote.requestedModel() != null && !quote.requestedModel().equals(command.model())
                 || quote.requestedModel() == null && !command.model().equals("gateway")) {
             throw new ReservationRejected(Decision.CONFLICT);
@@ -75,7 +78,7 @@ public final class CompletionExecution {
             if (id == Id.OPT_1_MODEL_AND_PROMPT) {
                 throw new InvalidSelection("This quote does not contain a model downgrade");
             }
-            return legacy(command, optimized ? ChatInput.text(quote.structuredOptimizedPrompt()) : command.input(),
+            return legacy(command, optimized ? approvedPrompt(command.input(), quote, quote.structuredOptimizedPrompt()) : command.input(),
                 optimized ? quote.optimizedMaxTokens() : command.maxTokens(), decision);
         }
 
@@ -85,7 +88,25 @@ public final class CompletionExecution {
         }
         long originalHold = find(quote, Id.OPT_3_ORIGINAL).plan().estimatedCredits();
         long savings = Math.max(0, originalHold - option.plan().estimatedCredits());
-        return metered(command, option.plan(), ChatInput.text(option.plan().prompt()), quote.pricingVersion(), savings, decision);
+        var prompt = optimized ? approvedPrompt(command.input(), quote, option.plan().prompt()) : command.input();
+        return metered(command, option.plan(), prompt, quote.pricingVersion(), savings, decision);
+    }
+
+    private static boolean matchesPrompt(ChatInput input, PromptQuote quote) {
+        if (quote.originalPromptFingerprint() == null) {
+            return input.equals(ChatInput.text(quote.originalPrompt()));
+        }
+        return input.messages().size() == 1 && input.messages().getFirst().role().equals("user")
+            && quote.originalPromptFingerprint().equals(PiiGuardService.fingerprint(input.messages().getFirst().content()));
+    }
+
+    private static ChatInput approvedPrompt(ChatInput original, PromptQuote quote, String selected) {
+        if (quote.originalPromptFingerprint() == null) {
+            return ChatInput.text(selected);
+        }
+        try (var session = new PiiMaskingSession(original)) {
+            return ChatInput.text(session.restoreText(selected));
+        }
     }
 
     private static RoutingOption find(PromptQuote quote, Id id) {

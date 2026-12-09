@@ -59,6 +59,12 @@ public final class Gateway {
 
     public Flux<String> stream(UUID requestId, UUID userId, String hash, ChatInput prompt,
                                int maxTokens, boolean cacheAllowed, OptimizationDecision optimization, UUID quoteId) {
+        return PiiGuardService.protect(prompt, cacheAllowed, (masked, allowCache) ->
+            streamMasked(requestId, userId, hash, masked, maxTokens, allowCache, optimization, quoteId));
+    }
+
+    private Flux<String> streamMasked(UUID requestId, UUID userId, String hash, ChatInput prompt,
+                                       int maxTokens, boolean cacheAllowed, OptimizationDecision optimization, UUID quoteId) {
         long rate = Math.max(CACHE_PRICING.creditsPerToken(),
             Math.max(models.primaryPricing().creditsPerToken(), models.fallbackPricing().creditsPerToken()));
         int promptTokens = prompt.messages().stream().mapToInt(turn -> models.count(turn.content())).sum();
