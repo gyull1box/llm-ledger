@@ -50,8 +50,8 @@ class PromptAnalysisControllerTest {
 
     @Test
     void reordersChecklistAndLowersBudgetAfterApplyingConcreteLimit() {
-        var quote = analyze("너무 길지 않게 해줘. 표로 정리해줘. 신규 정산 모듈 배포 체크리스트 만들어줘. "
-            + "기존 배치 충돌과 데이터 정합성 오류를 확인해줘. QA팀이 볼거야.",
+        var quote = analyze("너무 길지 않게 해줘. 표로 정리해줘. 신규 고객 상담 AI 배포 체크리스트 만들어줘. "
+            + "기존 검색 인덱스 작업과의 충돌을 확인해줘. 운영팀과 QA팀이 볼거야.",
             1500, (user, input) -> Mono.empty());
 
         assertTrue(types(quote).containsAll(List.of(FeedbackType.MISSING_CONSTRAINTS, FeedbackType.CONTEXT_REORDERED)));
@@ -61,7 +61,8 @@ class PromptAnalysisControllerTest {
         int format = prompt.indexOf("### 3. 출력 형식");
         assertTrue(purpose >= 0 && purpose < constraints && constraints < format);
         assertTrue(prompt.substring(purpose, constraints).contains("QA팀"));
-        assertTrue(prompt.substring(constraints, format).contains("기존 배치 충돌"));
+        assertTrue(prompt.substring(purpose, constraints).contains("신규 고객 상담 AI"));
+        assertTrue(prompt.substring(constraints, format).contains("기존 검색 인덱스 작업과의 충돌"));
         assertTrue(prompt.substring(format).contains("핵심 10개 항목 이내"));
         assertEquals(800, quote.optimizedMaxTokens());
         assertTrue(quote.estimate().savedTokens() > 0);
