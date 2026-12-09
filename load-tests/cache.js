@@ -97,13 +97,18 @@ export function teardown(data) {
 
 export function handleSummary(data) {
     const lines = ['Cache benchmark (warmup and admin requests excluded)'];
+    const failedRate = data.metrics['http_req_failed{phase:measured}']?.values?.rate;
+    const validRun = failedRate === 0;
+    if (!validRun) {
+        lines.push('Measured HTTP requests failed; cache hit ratio is unavailable.');
+    }
     for (const variant of ['no_cache', 'warm_cache']) {
         const latency = data.metrics['http_req_duration{phase:measured,variant:' + variant + '}'];
         const upstream = data.metrics['upstream_requests{variant:' + variant + '}'];
         const requests = data.metrics['cache_benchmark_requests{variant:' + variant + '}'];
         const requestCount = requests?.values?.count ?? 0;
         const upstreamCount = upstream?.values?.count ?? 0;
-        const hitRate = requestCount === 0 ? 'n/a' : (100 * (1 - upstreamCount / requestCount)).toFixed(1) + '%';
+        const hitRate = requestCount === 0 || !validRun ? 'n/a' : (100 * (1 - upstreamCount / requestCount)).toFixed(1) + '%';
         const p95 = latency?.values?.['p(95)'];
         lines.push(variant + ': ' + requestCount + ' requests, ' + upstreamCount + ' upstream calls, p95 '
             + (p95 === undefined ? 'n/a' : p95.toFixed(2) + ' ms')
