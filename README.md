@@ -385,3 +385,18 @@ k6 run --quiet load-tests/concurrency.js &&
   k6 run --quiet load-tests/cache.js 2>&1 | tee build/phase4/cache-summary.log &&
   DRAIN_STARTED_MS="$(date +%s%3N)" bash load-tests/verify-drain.sh build/phase4/cache-summary.log
 ```
+
+### Redis 아웃박스 일괄 조회 후 재측정
+
+릴레이는 준비된 요청 ID와 최대 64개 정산 저널을 하나의 Lua 호출에서 읽는다. 이전에는 ID 조회 한 번과 저널별 조회가 필요했다. 일괄 조회 중 해석할 수 없는 저널은 재처리를 위해 미루고, 같은 배치의 유효한 정산은 계속 진행한다.
+
+같은 WSL·Docker 환경에서 200 VU, 55초로 재측정했다. 각 수치는 동일한 조건에서 실행한 한 회의 관측값이다.
+
+| 측정 항목 | PostgreSQL 배치 적재 | Redis 일괄 조회 적용 |
+| --- | ---: | ---: |
+| 측정 요청 수 | 41,389건 | 42,152건 |
+| 캐시 미사용 p95 | 308.21 ms | 211.72 ms |
+| 캐시 사용 p95 | 300.70 ms | 202.04 ms |
+| 부하 종료 후 아웃박스·DLQ가 모두 비어 있음을 관측한 시각 | 7.798초 | 0.525초 |
+
+재측정에서 HTTP 실패는 0건이었다. 캐시 사용 구간의 21,157건은 WireMock을 추가로 호출하지 않았다. 종료 후 첫 조회에서 아웃박스와 DLQ가 이미 0건이었으므로 0.525초는 배출 완료 시점의 관측 상한이다. 선홀딩 경쟁 승인 및 캐시 워밍업을 포함한 원장 42,154행과 세 계정의 Redis·PostgreSQL 잔액이 일치했다. Docker를 사용한 Gradle 테스트 40건이 통과했다.
