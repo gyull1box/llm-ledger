@@ -13,6 +13,9 @@ public record Settlement(Hold hold, Outcome outcome, long streamedTokens, long c
         if (streamedTokens < 0 || chargedCredits < 0 || chargedCredits > hold.reservedCredits()) {
             throw new IllegalArgumentException("Settlement exceeds reservation or contains negative usage");
         }
+        if (outcome instanceof Outcome.ExpiredReclaimed && (streamedTokens != 0 || chargedCredits != 0)) {
+            throw new IllegalArgumentException("An expired reclaimed hold cannot include charged usage");
+        }
     }
 
     public record Hold(UUID requestId, UUID userId, String requestHash, long reservedCredits,
@@ -44,12 +47,14 @@ public record Settlement(Hold hold, Outcome outcome, long streamedTokens, long c
         record Completed() implements Outcome {}
         record Failed() implements Outcome {}
         record Cancelled() implements Outcome {}
+        record ExpiredReclaimed() implements Outcome {}
 
         default String code() {
             return switch (this) {
                 case Completed ignored -> "COMPLETED";
                 case Failed ignored -> "FAILED";
                 case Cancelled ignored -> "CANCELLED";
+                case ExpiredReclaimed ignored -> "EXPIRED_RECLAIMED";
             };
         }
 
@@ -58,6 +63,7 @@ public record Settlement(Hold hold, Outcome outcome, long streamedTokens, long c
                 case "COMPLETED" -> new Completed();
                 case "FAILED" -> new Failed();
                 case "CANCELLED" -> new Cancelled();
+                case "EXPIRED_RECLAIMED" -> new ExpiredReclaimed();
                 default -> throw new IllegalArgumentException("Unknown settlement outcome: " + value);
             };
         }

@@ -16,7 +16,7 @@ CREATE TABLE settlement_ledger (
     charged_credits bigint NOT NULL CHECK (charged_credits BETWEEN 0 AND reserved_credits),
     released_credits bigint GENERATED ALWAYS AS (reserved_credits - charged_credits) STORED,
     streamed_tokens bigint NOT NULL CHECK (streamed_tokens >= 0),
-    outcome text NOT NULL CHECK (outcome IN ('COMPLETED', 'FAILED', 'CANCELLED')),
+    outcome text NOT NULL CHECK (outcome IN ('COMPLETED', 'FAILED', 'CANCELLED', 'EXPIRED_RECLAIMED')),
     billing_source text CHECK (billing_source IN ('PRIMARY', 'FALLBACK', 'CACHE')),
     status text GENERATED ALWAYS AS (
         CASE WHEN outcome = 'COMPLETED' AND billing_source = 'CACHE' THEN 'CACHE_HIT'
@@ -38,6 +38,9 @@ CREATE TABLE settlement_ledger (
     held_credits bigint GENERATED ALWAYS AS (reserved_credits) STORED,
     settled_credits bigint GENERATED ALWAYS AS (charged_credits) STORED,
     saved_credits bigint NOT NULL DEFAULT 0,
+    CONSTRAINT settlement_expired_reclaimed_check CHECK (
+        outcome <> 'EXPIRED_RECLAIMED' OR (charged_credits = 0 AND streamed_tokens = 0)
+    ),
     CONSTRAINT settlement_model_credit_pricing_check CHECK (
         saved_credits BETWEEN 0 AND 9007199254740991
         AND (
@@ -70,6 +73,24 @@ CREATE TABLE settlement_ledger (
 
 CREATE INDEX settlement_ledger_user_time_idx
     ON settlement_ledger (user_id, settled_at DESC);
+
+CREATE TABLE IF NOT EXISTS reconciliation_audit_log (
+    reconciliation_id uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES user_credits (user_id),
+    expected_credits bigint NOT NULL CHECK (expected_credits >= 0),
+    observed_credits bigint,
+    difference_credits numeric GENERATED ALWAYS AS (expected_credits::numeric - observed_credits::numeric) STORED,
+    repair_requested boolean NOT NULL DEFAULT false,
+    repair_status text NOT NULL DEFAULT 'OBSERVED'
+        CHECK (repair_status IN ('OBSERVED', 'PENDING', 'APPLIED', 'SKIPPED')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    repaired_at timestamptz,
+    CHECK (repair_requested OR repair_status = 'OBSERVED'),
+    CHECK ((repair_status = 'APPLIED') = (repaired_at IS NOT NULL))
+);
+
+CREATE INDEX IF NOT EXISTS reconciliation_audit_user_time_idx
+    ON reconciliation_audit_log (user_id, created_at DESC);
 
 CREATE TABLE semantic_cache (
     cache_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
