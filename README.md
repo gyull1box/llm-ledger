@@ -1,6 +1,6 @@
 # llm-ledger
 
-프로젝트 폴더 및 Gradle 프로젝트 이름은 `llm-ledger`, GitHub 저장소 이름은 `llmledger`다. 기본 실행은 PostgreSQL 16과 pgvector, Redis, WireMock만 사용하며 외부 계정이나 유료 API 키가 필요 없다. `/actuator/health/liveness`는 애플리케이션 기동을, `/actuator/health`는 의존성 상태까지 확인한다.
+프로젝트와 Gradle 이름은 `llm-ledger`이며 Java 패키지는 `com.example.llmledger`다. 원격 저장소는 [gyull1box/llm-ledger](https://github.com/gyull1box/llm-ledger)다. 기본 실행은 PostgreSQL 16과 pgvector, Redis, WireMock만 사용하며 외부 계정이나 유료 API 키가 필요 없다. `/actuator/health/liveness`는 애플리케이션 기동을, `/actuator/health`는 의존성 상태까지 확인한다.
 
 ## 해결하는 문제
 
@@ -306,3 +306,36 @@ docker compose up -d --wait wiremock
 `X-User-Id`는 견적의 사용자와 일치해야 하며, 실행 요청에는 UUID `Idempotency-Key`가 필요하다. 견적 조회는 사용자 단위이고 실행 권한은 Redis 선홀딩과 같은 Lua 호출에서 확보된다. 잔액 부족이면 견적은 TTL 내 재시도할 수 있고, 승인된 실행의 정산 및 만료 복구는 견적을 삭제한다. 기존 `acceptOptimization=true`는 프롬프트만 최적화하는 `OPT_2`, `false`는 `OPT_3`에 해당한다. 모델을 생략한 분석 요청의 기존 견적 형식도 사용할 수 있다.
 
 완료 시 공급자의 누적 사용량이 있으면 원장 정산에 사용한다. 취소·실패 시에는 SSE 응답 파이프라인에 전달한 출력만 로컬 토크나이저로 추정해 청구한다. 공급자 사용량 없이 정상 종료하면 로컬 입력·출력 추정치를 사용한다. 견적은 입력에 메시지당 32토큰의 프레이밍 여유를 두며, 공급자 사용량이 홀딩액을 넘으면 정상 완료로 처리하지 않는다. pgvector 응답 캐시가 적중하면 캐시 과금 경로를 사용한다. `saved_credits`는 실제 환불액과 별개인 원본 대비 견적 차액이다.
+
+## Phase 4 부하 테스트 재현
+
+이 시나리오는 외부 키가 없는 기본 WireMock 환경에서 실행한다. Docker Compose로 PostgreSQL, Redis, WireMock을 실행하고, 별도 터미널에서 최신 애플리케이션을 시작한다. 기존 PostgreSQL 볼륨은 위 마이그레이션을 순서대로 적용한다. 실행 도구는 [공식 k6 설치 안내](https://grafana.com/docs/k6/latest/set-up/install-k6/)를 참고한다.
+
+```powershell
+docker compose up -d --wait
+.\gradlew.bat test
+.\gradlew.bat bootRun
+```
+
+두 번째 PowerShell 창에서 매 실행마다 새 계정을 준비한다. 로컬 기본 PostgreSQL 계정은 `gateway`다.
+
+```powershell
+$env:RACE_USER_ID = [guid]::NewGuid().ToString()
+$env:NO_CACHE_USER_ID = [guid]::NewGuid().ToString()
+$env:WARM_CACHE_USER_ID = [guid]::NewGuid().ToString()
+@"
+INSERT INTO user_credits (user_id, balance_credits) VALUES
+    ('$env:RACE_USER_ID', 2403),
+    ('$env:NO_CACHE_USER_ID', 50000000),
+    ('$env:WARM_CACHE_USER_ID', 50000000);
+"@ | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U gateway -d gateway
+
+k6 run load-tests/concurrency.js
+k6 run load-tests/cache.js
+```
+
+- `concurrency.js`는 기본 20 VU가 같은 계정에 각 한 번 요청한다. `hello` 입력 1토큰과 출력 상한 800토큰을 기본 단가 3으로 계산하면 선홀딩은 2,403 크레딧이다. 승인 1건, HTTP 402 응답 19건, 잔액 비음수를 모두 확인한다. 기존 통합 테스트의 1,000 크레딧에서 800 크레딧을 홀딩하는 조건은 Redis 계층에서 별도로 검증한다.
+- `cache.js`는 캐시를 끈 계정과 캐시를 미리 채운 계정을 동시에 비교한다. 기본 부하는 변형별 100 VU씩 총 200 VU이며 55초 동안 실행한다. 준비·관리 요청을 제외한 p95와 WireMock 실제 호출 건수를 출력한다. 워밍 요청은 WireMock을 한 번 호출해야 하고, 이어지는 캐시 비교 구간에서는 추가 호출이 없어야 한다. WireMock 요청 기록을 활성화한 상태에서 실행한다.
+- 환경 변수 `GATEWAY_URL`과 `WIREMOCK_URL`의 기본값은 각각 `http://127.0.0.1:8080`과 `http://127.0.0.1:8089`다. 짧은 점검은 `CACHE_VUS_PER_VARIANT=1`, `CACHE_DURATION=1s`로 실행하고, 동시 요청 수는 `RACE_VUS`로 조절한다.
+
+SSE 연결 취소 시 차액 반환과 장애 후 원장 재적재는 Testcontainers·StepVerifier에서 검증한다. k6 비교 결과를 기록할 때는 실제 게이트웨이 측정과 스크립트용 HTTP 모의 서버 검증을 구분한다.
