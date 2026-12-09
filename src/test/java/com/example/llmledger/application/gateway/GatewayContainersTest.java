@@ -448,6 +448,28 @@ class GatewayContainersTest {
 
     private record MeteredFlow(PromptPreflight preflight, CompletionExecution execution, RedisPromptQuotes quotes) {}
 
+    @Test
+    void drainsTwoOutboxBatchesOverTheSharedRedisConnection() {
+        UUID user = UUID.randomUUID();
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "test", 1);
+        var enqueue = Flux.range(0, 96).flatMap(index -> {
+            var hold = new Hold(UUID.randomUUID(), user, HASH, 10);
+            return reservations.reserve(hold)
+                .doOnNext(decision -> assertEquals(Decision.ACCEPTED, decision))
+                .then(reservations.settle(new Settlement(hold, new Settlement.Outcome.Completed(), 1, 1, pricing)));
+        }, 16).then();
+        var exercise = seed(user, 2000).then(enqueue)
+            .then(relay.flush()).then(relay.flush())
+            .then(new SettlementLedger(sql).summary(user))
+            .flatMap(summary -> reservations.balance(user).map(credits -> reactor.util.function.Tuples.of(summary, credits)));
+
+        StepVerifier.create(exercise).assertNext(result -> {
+            assertEquals(96L, result.getT1().requests());
+            assertEquals(96L, result.getT1().chargedCredits());
+            assertEquals(1904L, result.getT2());
+        }).expectComplete().verify(LIMIT);
+    }
+
     private static Gateway gateway() {
         String endpoint = wiremockUrl + "/v1";
         var models = new SpringAiModels(endpoint, "fixture-key", "primary-mock", "wiremock",

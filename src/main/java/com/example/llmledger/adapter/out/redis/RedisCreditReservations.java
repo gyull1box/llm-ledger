@@ -161,7 +161,9 @@ public final class RedisCreditReservations implements CreditReservations {
     private Flux<UUID> due(String key) {
         return redis.opsForZSet()
             .rangeByScore(key, Range.closed(0d, (double) Instant.now().toEpochMilli()), Limit.limit().count(64))
-            .map(UUID::fromString);
+            .map(UUID::fromString)
+            // Drain the bounded Redis reply before downstream handlers issue dependent commands.
+            .collectList().flatMapMany(Flux::fromIterable);
     }
 
     public Mono<Settlement> load(UUID id) {

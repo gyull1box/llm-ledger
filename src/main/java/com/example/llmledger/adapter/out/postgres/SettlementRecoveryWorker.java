@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 @Component
@@ -21,7 +22,7 @@ public final class SettlementRecoveryWorker {
 
     @Scheduled(fixedDelayString = "${gateway.settlement.recovery-delay:PT10S}")
     public Mono<Void> recover() {
-        return deadLetters.readBatch()
+        return deadLetters.readBatch().collectList().flatMapMany(Flux::fromIterable)
             .flatMap(record -> Mono.defer(() -> {
                 var settlement = deadLetters.decode(record);
                 return ledger.record(settlement)
