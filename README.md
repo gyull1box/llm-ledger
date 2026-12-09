@@ -400,3 +400,16 @@ k6 run --quiet load-tests/concurrency.js &&
 | 부하 종료 후 아웃박스·DLQ가 모두 비어 있음을 관측한 시각 | 7.798초 | 0.525초 |
 
 재측정에서 HTTP 실패는 0건이었다. 캐시 사용 구간의 21,157건은 WireMock을 추가로 호출하지 않았다. 종료 후 첫 조회에서 아웃박스와 DLQ가 이미 0건이었으므로 0.525초는 배출 완료 시점의 관측 상한이다. 선홀딩 경쟁 승인 및 캐시 워밍업을 포함한 원장 42,154행과 세 계정의 Redis·PostgreSQL 잔액이 일치했다. Docker를 사용한 Gradle 테스트 40건이 통과했다.
+
+
+## 호출 프로젝트·사용자 인증
+
+기존 로컬 예제는 인증을 끈 기본 구성에서 실행한다. 외부에서 접근하는 서버에는 `GATEWAY_AUTHENTICATION_ENABLED=true`를 지정하고 HTTPS로만 요청을 받는다.
+
+인증 토큰 하나는 프로젝트 하나와 게이트웨이 사용자 UUID 하나에 연결된다. 호출 프로젝트의 백엔드가 자체 사용자 인증 후 해당 사용자의 토큰을 사용한다. 같은 UUID를 서로 다른 프로젝트에 등록하면 기동이 실패한다. 별도 프로젝트용 지갑이 필요하면 새 UUID를 발급한다.
+
+1. 암호학적으로 안전한 난수 32바이트를 패딩 없는 Base64URL로 인코딩하여 43자 토큰을 생성한다. 서버에는 토큰 문자열의 소문자 16진수 SHA-256 해시만 등록한다.
+2. 환경 변수 `GATEWAY_AUTHENTICATION_CREDENTIALS_0_PROJECTID`, `GATEWAY_AUTHENTICATION_CREDENTIALS_0_USERID`, `GATEWAY_AUTHENTICATION_CREDENTIALS_0_TOKENSHA256`에 각각 프로젝트 식별자, 사용자 UUID, 해시를 지정한다. 추가 사용자는 인덱스를 1부터 이어서 사용한다.
+3. 진단·완성 요청에 `Authorization: Bearer <token>`과 등록한 `X-User-Id`를 넣는다. 잔액 조회에는 같은 Bearer 토큰과 URL의 사용자 UUID를 사용한다. 토큰이 없거나 유효하지 않으면 `401`, 사용자 UUID가 자격 증명과 일치하지 않으면 `403`을 반환한다. `/actuator/health`는 상태 확인에 사용할 수 있다.
+
+토큰을 교체할 때는 같은 프로젝트·사용자에 새 해시를 추가해 재기동한 뒤 호출 프로젝트를 새 토큰으로 바꾼다. 이전 해시를 제거하고 재기동하면 이전 토큰의 접근이 종료된다.
