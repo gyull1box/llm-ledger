@@ -12,6 +12,10 @@ public interface CreditReservations {
 
     Mono<Void> settle(Settlement settlement);
 
+    default Mono<Void> checkpoint(Settlement partial) {
+        return Mono.empty();
+    }
+
     default Mono<Boolean> recordedOrHeld(UUID requestId) {
         return Mono.just(false);
     }

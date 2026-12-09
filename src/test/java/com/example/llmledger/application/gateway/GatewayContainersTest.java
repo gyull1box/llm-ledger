@@ -138,6 +138,40 @@ class GatewayContainersTest {
     }
 
     @Test
+    void recoversLatestStreamCheckpointOnceWhenHoldOutlivesGateway() {
+        UUID user = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var hold = new Hold(id, user, HASH, 2000);
+        var redis = new ReactiveStringRedisTemplate(redisFactory);
+        var pricing = new Pricing(Pricing.Source.FALLBACK, "test", "fallback", 2);
+        var billing = new StreamingSettlement(reservations);
+        String journal = "billing:request:" + id;
+
+        // Leave the stream open while the relay handles an expired lease, before any termination hook.
+        var recover = Flux.interval(Duration.ZERO, Duration.ofMillis(25))
+            .concatMap(ignored -> redis.<String, String>opsForHash().get(journal, "checkpoint"))
+            .filter(snapshot -> snapshot.contains("\"500\"")).next()
+            .then(redis.delete("hold:" + id))
+            .then(redis.opsForZSet().add("billing:deadlines", id.toString(), 0))
+            .then(relay.flush()).then(relay.flush()).thenReturn(true);
+
+        var exercise = seed(user, 2000).thenMany(billing.stream(hold, pricing,
+                () -> Flux.just(new Chunk("first", 100), new Chunk("second", 400)).concatWith(Flux.never()))
+            .takeUntilOther(recover));
+
+        StepVerifier.create(exercise)
+            .expectNext("first", "second").expectComplete().verify(LIMIT);
+
+        StepVerifier.create(ledger(id).zipWith(reservations.balance(user))).assertNext(result -> {
+            var entry = result.getT1();
+            assertEquals("FAILED", entry.get("status"));
+            assertEquals("FALLBACK", entry.get("billing_source"));
+            assertEquals(1000L, entry.get("charged_credits"));
+            assertEquals(1000L, entry.get("released_credits"));
+            assertEquals(1000L, result.getT2());
+        }).expectComplete().verify(LIMIT);
+    }
+    @Test
     void usesFallbackForHalfOfRequestsAndRecordsItsRate() {
         UUID user = UUID.randomUUID();
         var models = springAiModels();

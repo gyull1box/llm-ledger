@@ -45,6 +45,8 @@ public final class RedisCreditReservations implements CreditReservations {
         RedisScript.of(new ClassPathResource("scripts/reserve.lua"), Long.class);
     private static final RedisScript<Long> SETTLE =
         RedisScript.of(new ClassPathResource("scripts/settle.lua"), Long.class);
+    private static final RedisScript<Long> CHECKPOINT =
+        RedisScript.of(new ClassPathResource("scripts/checkpoint-settlement.lua"), Long.class);
     private static final RedisScript<String> LOAD_PENDING =
         RedisScript.of(new ClassPathResource("scripts/load-settlement-outbox.lua"), String.class);
     private static final RedisScript<Long> ACKNOWLEDGE =
@@ -124,12 +126,32 @@ public final class RedisCreditReservations implements CreditReservations {
         return settle(settlement, false);
     }
 
+    @Override
+    public Mono<Void> checkpoint(Settlement partial) {
+        UUID id = partial.hold().requestId();
+        return execute(CHECKPOINT, List.of(requestKey(id), leaseKey(id)), arguments(partial, false))
+            .flatMap(result -> result == 1 ? Mono.empty() :
+                Mono.error(new IllegalStateException("Settlement checkpoint rejected: hold is inactive")));
+    }
+
     private Mono<Void> settle(Settlement settlement, boolean expired) {
         var hold = settlement.hold();
+        return execute(SETTLE, List.of(balanceKey(hold.userId()), requestKey(hold.requestId()),
+                OUTBOX, leaseKey(hold.requestId()), DEADLINES), arguments(settlement, expired))
+            .<Void>handle((result, sink) -> {
+                if (result < 0) {
+                    sink.error(new IllegalStateException("Redis settlement rejected: " + result));
+                }
+            })
+            .then();
+    }
+
+    private static List<String> arguments(Settlement settlement, boolean expired) {
         var pricing = settlement.pricing();
-        var arguments = new ArrayList<>(List.of(hold.requestId().toString(), Long.toString(settlement.chargedCredits()),
-            Long.toString(settlement.streamedTokens()), settlement.outcome().code(), pricing.source().name(),
-            pricing.version(), pricing.model(), Long.toString(pricing.creditsPerToken()), Boolean.toString(expired)));
+        var arguments = new ArrayList<>(List.of(settlement.hold().requestId().toString(),
+            Long.toString(settlement.chargedCredits()), Long.toString(settlement.streamedTokens()),
+            settlement.outcome().code(), pricing.source().name(), pricing.version(), pricing.model(),
+            Long.toString(pricing.creditsPerToken()), Boolean.toString(expired)));
         var charge = settlement.modelCharge();
         if (charge != null) {
             var tariff = charge.executedTariff();
@@ -137,14 +159,7 @@ public final class RedisCreditReservations implements CreditReservations {
                 Long.toString(tariff.inputUnitPrice()), Long.toString(tariff.outputUnitPrice()),
                 Long.toString(tariff.cachedInputUnitPrice()), Long.toString(charge.savedCredits())));
         }
-        return execute(SETTLE, List.of(balanceKey(hold.userId()), requestKey(hold.requestId()),
-                OUTBOX, leaseKey(hold.requestId()), DEADLINES), arguments)
-            .<Void>handle((result, sink) -> {
-                if (result < 0) {
-                    sink.error(new IllegalStateException("Redis settlement rejected: " + result));
-                }
-            })
-            .then();
+        return arguments;
     }
 
     public Flux<UUID> pending() {

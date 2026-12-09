@@ -205,7 +205,7 @@ docker compose exec postgres psql -U gateway -d gateway -c "SELECT status, billi
 
 정산은 Redis에서 상태 확정, 차액 반환 및 아웃박스 등록을 한 Lua 실행으로 처리한다. PostgreSQL은 UUID 기준으로 원장 삽입과 계정 차감을 단일 SQL 문에서 처리한다. DB 커밋 후 Redis 아웃박스 제거에 실패해도 재시도로 이중 차감되지 않는다. Redis의 요청과 잔액 키는 보존하며 PostgreSQL 잔액은 첫 홀딩 때 Redis 잔액 초기화에 사용한다.
 
-홀딩 키는 600초 후 만료되고 정상 정산 시 삭제된다. 종료 신호 없이 사라진 요청은 별도 Redis 저널로 발견해 실패 처리하고 남은 가차감액을 복구한다. JVM 강제 종료 전에 넘긴 부분 청크는 이 복구 경로에서 재구성하지 않는다. 브라우저가 수신을 완료한 청크를 정산 기준으로 삼으려면 별도 클라이언트 ACK 프로토콜이 필요하다.
+홀딩 키는 600초 후 만료되고 정상 정산 시 삭제된다. 게이트웨이는 출력 청크를 응답 파이프라인에 넘긴 뒤 누적 출력 토큰과 적용 단가를 Redis 저널에 기록한다. JVM이 종료 신호 없이 중단되면 홀딩 만료 후 마지막으로 저장한 누적 출력 요금만 청구하고 차액을 반환한다. 청크를 넘긴 뒤 Redis에 기록하기 전 중단되면 마지막 청크의 요금은 복구에서 빠질 수 있다. 브라우저 수신을 과금 기준으로 삼으려면 별도의 클라이언트 ACK가 필요하다.
 
 이전 PostgreSQL 볼륨은 `docker compose exec -T postgres psql -U gateway -d gateway`에 `infra/postgres/002-settlement-status.sql`의 내용을 입력해 `status` 열을 추가한다. 이전 빌드에서 만든 Redis 홀딩과 아웃박스는 이전 빌드로 먼저 정산을 완료한다.
 

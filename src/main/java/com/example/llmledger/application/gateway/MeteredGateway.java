@@ -63,6 +63,7 @@ public final class MeteredGateway {
 
     public Flux<String> stream(Hold hold, Plan plan, ChatInput input, String requestedModel,
                                String version, long savedCredits, boolean cacheAllowed) {
+        var charge = new ChargeContext(requestedModel, version, savedCredits);
         return settlement.execute(hold, () -> {
             var primary = new Route(plan.tariff(), Pricing.Source.PRIMARY);
             var state = new AtomicReference<>(new Meter(primary, 0, null, false));
@@ -73,7 +74,7 @@ public final class MeteredGateway {
                     if (meter.cost(true, promptTokens) > hold.reservedCredits()) {
                         throw new IllegalStateException("Provider usage exceeded the reserved amount");
                     }
-                }, state))
+                }, state, charge))
                 .takeUntilOther(Mono.delay(Duration.ofSeconds(570))
                     .then(Mono.error(new ModelRouter.ModelUnavailable("Request exceeded holding window", null))));
             return new StreamingSettlement.Execution(output, outcome -> {
@@ -81,18 +82,15 @@ public final class MeteredGateway {
                     previous.route(), previous.delivered(), previous.usage(), true));
                 boolean completed = outcome instanceof Outcome.Completed;
                 long credits = meter.cost(completed, promptTokens);
-                var tariff = meter.route().tariff();
-                var pricing = new Pricing(meter.route().source(), version, tariff.model(), tariff.outputUnitPrice());
-                return new Settlement(hold, outcome, meter.delivered(), credits, pricing,
-                    new ModelCharge(requestedModel, tariff, savedCredits));
+                return snapshot(hold, outcome, meter, credits, charge);
             });
         });
     }
 
     private Flux<String> route(Hold hold, Plan plan, ChatInput input, String version, boolean cacheAllowed,
-                               Runnable validate, AtomicReference<Meter> state) {
+                               Runnable validate, AtomicReference<Meter> state, ChargeContext charge) {
         if (!cacheAllowed || input.messages().size() != 1 || !input.messages().getFirst().role().equals("user")) {
-            return emit(generate(plan, input), hold, plan, state).concatWith(validated(validate));
+            return emit(generate(plan, input), hold, plan, state, charge).concatWith(validated(validate));
         }
         String prompt = input.messages().getFirst().content();
         String namespace = "metered:" + version + ":" + plan.targetModel() + ":" + plan.maxTokens();
@@ -102,7 +100,7 @@ public final class MeteredGateway {
             .map(Optional::of).defaultIfEmpty(Optional.empty())
             .flatMapMany(candidate -> {
                 if (candidate.isEmpty()) {
-                    return emit(generate(plan, input), hold, plan, state).concatWith(validated(validate));
+                    return emit(generate(plan, input), hold, plan, state, charge).concatWith(validated(validate));
                 }
                 var key = candidate.orElseThrow();
                 return cache.find(key).timeout(CACHE_TIMEOUT)
@@ -111,11 +109,11 @@ public final class MeteredGateway {
                 .flatMapMany(text -> {
                     var rate = new ModelTariff(plan.targetModel(), plan.tariff().provider(), 1, 1, 0);
                     var event = new Routed(new Route(rate, Pricing.Source.CACHE), new StreamEvent.Text(text));
-                    return emit(Flux.just(event), hold, plan, state).concatWith(validated(validate));
+                    return emit(Flux.just(event), hold, plan, state, charge).concatWith(validated(validate));
                 })
                 .switchIfEmpty(Flux.defer(() -> {
                     var text = new StringBuilder();
-                    return emit(generate(plan, input), hold, plan, state)
+                    return emit(generate(plan, input), hold, plan, state, charge)
                         .doOnNext(text::append)
                         .concatWith(validated(validate))
                         .concatWith(Mono.defer(() -> text.isEmpty() || state.get().route().source() == Pricing.Source.FALLBACK
@@ -129,15 +127,27 @@ public final class MeteredGateway {
         return Mono.fromRunnable(validate);
     }
 
-    private Flux<String> emit(Flux<Routed> events, Hold hold, Plan plan, AtomicReference<Meter> state) {
-        return events.handle((routed, sink) -> {
+    private Flux<String> emit(Flux<Routed> events, Hold hold, Plan plan, AtomicReference<Meter> state,
+                              ChargeContext charge) {
+        return events.concatMap(routed -> {
             int delta = routed.event() instanceof StreamEvent.Text text ? tokenizer.estimate(text.value()) : 0;
-            var previous = state.getAndUpdate(meter -> meter.admit(routed, delta, plan.maxTokens(), hold.reservedCredits()));
-            if (!previous.closed() && routed.event() instanceof StreamEvent.Text text) {
-                sink.next(text.value());
+            var meter = state.updateAndGet(previous -> previous.admit(routed, delta, plan.maxTokens(), hold.reservedCredits()));
+            if (!meter.closed() && routed.event() instanceof StreamEvent.Text text) {
+                var partial = snapshot(hold, new Outcome.Failed(), meter, meter.cost(false, 0), charge);
+                return settlement.handoff(text.value(), partial);
             }
-        });
+            return Mono.empty();
+        }, 0);
     }
+
+    private static Settlement snapshot(Hold hold, Outcome outcome, Meter meter, long credits, ChargeContext charge) {
+        var tariff = meter.route().tariff();
+        var pricing = new Pricing(meter.route().source(), charge.version(), tariff.model(), tariff.outputUnitPrice());
+        return new Settlement(hold, outcome, meter.delivered(), credits, pricing,
+            new ModelCharge(charge.requestedModel(), tariff, charge.savedCredits()));
+    }
+
+    private record ChargeContext(String requestedModel, String version, long savedCredits) {}
 
     private Flux<Routed> generate(Plan plan, ChatInput input) {
         var primary = new Route(plan.tariff(), Pricing.Source.PRIMARY);

@@ -31,18 +31,25 @@ public final class StreamingSettlement {
     public Flux<String> streamPriced(Hold hold, Pricing pricing, int promptTokens, Supplier<Flux<PricedChunk>> upstream) {
         return execute(hold, () -> {
             var usage = new AtomicReference<>(new Meter(0, pricing, false));
-            return new Execution(Flux.defer(upstream).handle((priced, sink) -> {
-                var before = usage.getAndUpdate(meter -> meter.admit(priced, hold));
-                if (!before.closed()) {
-                    sink.next(priced.chunk().text());
+            return new Execution(Flux.defer(upstream).concatMap(priced -> {
+                var meter = usage.updateAndGet(previous -> previous.admit(priced, hold));
+                if (meter.closed()) {
+                    return Mono.empty();
                 }
-            }), outcome -> {
+                return handoff(priced.chunk().text(), new Settlement(hold, new Outcome.Failed(), meter.tokens(),
+                    meter.tokens() * meter.pricing().creditsPerToken(), meter.pricing()));
+            }, 0), outcome -> {
                 var meter = usage.getAndUpdate(old -> new Meter(old.tokens(), old.pricing(), true));
                 long input = outcome instanceof Outcome.Completed && meter.tokens() > 0 ? promptTokens : 0;
                 return new Settlement(hold, outcome, meter.tokens(),
                     (input + meter.tokens()) * meter.pricing().creditsPerToken(), meter.pricing());
             });
         });
+    }
+
+    Flux<String> handoff(String text, Settlement partial) {
+        // Checkpoint after downstream onNext, and finish the write before handing off another chunk.
+        return Flux.just(text).concatWith(Mono.defer(() -> reservations.checkpoint(partial)).then(Mono.empty()));
     }
 
     Flux<String> execute(Hold hold, Supplier<Execution> factory) {
