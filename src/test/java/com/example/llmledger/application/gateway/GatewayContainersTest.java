@@ -507,6 +507,36 @@ class GatewayContainersTest {
         }).expectComplete().verify(LIMIT);
     }
 
+    @Test
+    void unreadableJournalDoesNotBlockOtherEntriesInTheRedisSnapshot() {
+        UUID user = UUID.randomUUID();
+        var redis = new ReactiveStringRedisTemplate(redisFactory);
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "fixture", 1);
+        var first = new Hold(UUID.randomUUID(), user, HASH, 50);
+        var second = new Hold(UUID.randomUUID(), user, HASH, 50);
+        var completed = new Settlement.Outcome.Completed();
+        var journal = "billing:request:" + first.requestId();
+        var field = redis.<String, String>opsForHash();
+        var exercise = seed(user, 500)
+            .then(reservations.reserve(first)).then(reservations.settle(new Settlement(first, completed, 3, 3, pricing)))
+            .then(reservations.reserve(second)).then(reservations.settle(new Settlement(second, completed, 7, 7, pricing)))
+            .then(field.put(journal, "charged", "invalid"))
+            .then(relay.flush())
+            .then(ledger(first.requestId()).hasElement().zipWith(ledger(second.requestId()).hasElement()))
+            .doOnNext(visibility -> {
+                assertEquals(false, visibility.getT1());
+                assertEquals(true, visibility.getT2());
+            })
+            .then(field.put(journal, "charged", "3"))
+            .then(redis.opsForZSet().add("billing:outbox", first.requestId().toString(), 0))
+            .then(relay.flush())
+            .then(new SettlementLedger(sql).summary(user));
+        StepVerifier.create(exercise).assertNext(summary -> {
+            assertEquals(2L, summary.requests());
+            assertEquals(10L, summary.chargedCredits());
+        }).expectComplete().verify(LIMIT);
+    }
+
     private static Gateway gateway() {
         return gateway(springAiModels());
     }

@@ -13,9 +13,12 @@ import com.example.llmledger.domain.settlement.CreditAmount;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.data.domain.Range;
@@ -28,9 +31,13 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public final class RedisCreditReservations implements CreditReservations {
+    private static final Logger LOG = LoggerFactory.getLogger(RedisCreditReservations.class);
+    private static final int BATCH_SIZE = 64;
     private static final String PREFIX = "billing:";
     private static final String OUTBOX = PREFIX + "outbox";
     private static final String DEADLINES = PREFIX + "deadlines";
@@ -38,6 +45,8 @@ public final class RedisCreditReservations implements CreditReservations {
         RedisScript.of(new ClassPathResource("scripts/reserve.lua"), Long.class);
     private static final RedisScript<Long> SETTLE =
         RedisScript.of(new ClassPathResource("scripts/settle.lua"), Long.class);
+    private static final RedisScript<String> LOAD_PENDING =
+        RedisScript.of(new ClassPathResource("scripts/load-settlement-outbox.lua"), String.class);
     private static final RedisScript<Long> ACKNOWLEDGE =
         RedisScript.of(new ClassPathResource("scripts/acknowledge.lua"), Long.class);
     private static final RedisScript<Long> QUARANTINE =
@@ -47,6 +56,7 @@ public final class RedisCreditReservations implements CreditReservations {
 
     private final ReactiveStringRedisTemplate redis;
     private final DatabaseClient database;
+    private final JsonMapper json = JsonMapper.builder().build();
 
     public RedisCreditReservations(ReactiveStringRedisTemplate redis, DatabaseClient database) {
         this.redis = redis;
@@ -160,14 +170,32 @@ public final class RedisCreditReservations implements CreditReservations {
 
     private Flux<UUID> due(String key) {
         return redis.opsForZSet()
-            .rangeByScore(key, Range.closed(0d, (double) Instant.now().toEpochMilli()), Limit.limit().count(64))
+            .rangeByScore(key, Range.closed(0d, (double) Instant.now().toEpochMilli()), Limit.limit().count(BATCH_SIZE))
             .map(UUID::fromString)
             // Drain the bounded Redis reply before downstream handlers issue dependent commands.
             .collectList().flatMapMany(Flux::fromIterable);
     }
 
-    public Mono<Settlement> load(UUID id) {
-        return fields(id).map(fields -> decode(id, fields));
+    public Flux<Settlement> loadPending() {
+        return execute(LOAD_PENDING, List.of(OUTBOX),
+                List.of(PREFIX + "request:", Integer.toString(BATCH_SIZE)))
+            .flatMapMany(payload -> Flux.fromIterable(json.readTree(payload)))
+            .concatMap(this::decodePending);
+    }
+
+    private Mono<Settlement> decodePending(JsonNode entry) {
+        UUID id = UUID.fromString(entry.get(0).asString());
+        try {
+            var fields = new HashMap<String, String>();
+            var pairs = entry.get(1);
+            for (int index = 0; index < pairs.size(); index += 2) {
+                fields.put(pairs.get(index).asString(), pairs.get(index + 1).asString());
+            }
+            return Mono.just(decode(id, fields));
+        } catch (RuntimeException error) {
+            LOG.warn("Deferring unreadable settlement journal {}", id, error);
+            return defer(id).then(Mono.empty());
+        }
     }
 
     static Settlement decode(UUID id, Map<String, String> fields) {
@@ -208,7 +236,7 @@ public final class RedisCreditReservations implements CreditReservations {
             List.of(Long.toString(Instant.now().plusSeconds(5).toEpochMilli()), id.toString())).then();
     }
 
-    private Mono<Long> execute(RedisScript<Long> script, List<String> keys, List<String> arguments) {
+    private <T> Mono<T> execute(RedisScript<T> script, List<String> keys, List<String> arguments) {
         return redis.execute(script, keys, arguments).single()
             .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
                 .filter(error -> error instanceof RedisConnectionFailureException

@@ -15,7 +15,6 @@ import reactor.core.publisher.Mono;
 public final class SettlementOutboxRelay {
     private static final Logger LOG = LoggerFactory.getLogger(SettlementOutboxRelay.class);
     private static final int MAX_BATCHES_PER_FLUSH = 32;
-    private static final int LOAD_CONCURRENCY = 16;
 
     private final RedisCreditReservations reservations;
     private final SettlementLedgerService ledger;
@@ -33,10 +32,7 @@ public final class SettlementOutboxRelay {
     }
 
     private Mono<Boolean> flushBatch() {
-        return reservations.pending()
-            .flatMap(id -> reservations.load(id)
-                .onErrorResume(error -> defer(id, error).then(Mono.empty())), LOAD_CONCURRENCY)
-            .collectList().flatMap(batch -> batch.isEmpty() ? Mono.just(false) : persist(batch));
+        return reservations.loadPending().collectList().flatMap(batch -> batch.isEmpty() ? Mono.just(false) : persist(batch));
     }
 
     private Mono<Boolean> persist(List<Settlement> batch) {
