@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.example.llmledger.adapter.in.web.CreditController;
 import com.example.llmledger.adapter.out.postgres.PgPromptHistory;
 import com.example.llmledger.adapter.out.redis.BalanceReconciliation;
 import com.example.llmledger.adapter.out.redis.RedisPromptQuotes;
@@ -24,6 +25,7 @@ import com.example.llmledger.domain.pricing.ModelTariff;
 import com.example.llmledger.domain.settlement.ModelCharge;
 import com.example.llmledger.domain.settlement.OptimizationDecision;
 import com.example.llmledger.domain.settlement.Settlement;
+import com.example.llmledger.domain.settlement.SettlementView;
 import com.example.llmledger.domain.settlement.Settlement.Hold;
 import com.example.llmledger.domain.settlement.Settlement.Pricing;
 import com.example.llmledger.adapter.out.postgres.SettlementRecoveryWorker;
@@ -50,6 +52,7 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.server.ResponseStatusException;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -328,6 +331,35 @@ class GatewayContainersTest {
             assertEquals("FAILED", result.get("status"));
             assertEquals(20L, result.get("charged_credits"));
         }).expectComplete().verify(LIMIT);
+    }
+
+    @Test
+    void findsOwnedSettlementAcrossHoldOutboxAndLedger() {
+        UUID user = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var controller = new CreditController(reservations, new SettlementLedger(sql));
+        var hold = new Hold(id, user, HASH, 200);
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "fixture", 1);
+        var settlement = new Settlement(hold, new Settlement.Outcome.Completed(), 80, 100, pricing);
+
+        StepVerifier.create(seed(user, 1000).then(seed(other, 1000)).then(reservations.reserve(hold))
+                .then(controller.settlement(user, id)))
+            .expectNext(new CreditController.RequestSettlement(id, new SettlementView.Held(200)))
+            .expectComplete().verify(LIMIT);
+        StepVerifier.create(controller.settlement(other, id))
+            .expectErrorMatches(error -> error instanceof ResponseStatusException status
+                && status.getStatusCode().value() == 404).verify(LIMIT);
+        StepVerifier.create(reservations.settle(settlement).then(controller.settlement(user, id)))
+            .expectNext(new CreditController.RequestSettlement(id, new SettlementView.PendingLedger(200)))
+            .expectComplete().verify(LIMIT);
+        StepVerifier.create(relay.flush().then(controller.settlement(user, id)))
+            .expectNext(new CreditController.RequestSettlement(id, new SettlementView.Recorded(
+                "COMPLETED", 200, 100, 100, 80, "PRIMARY", "test", null, "fixture", null, 0)))
+            .expectComplete().verify(LIMIT);
+        StepVerifier.create(controller.settlement(other, id))
+            .expectErrorMatches(error -> error instanceof ResponseStatusException status
+                && status.getStatusCode().value() == 404).verify(LIMIT);
     }
 
     @Test

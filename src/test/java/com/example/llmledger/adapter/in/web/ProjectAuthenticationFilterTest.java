@@ -30,6 +30,7 @@ class ProjectAuthenticationFilterTest {
         })
         .POST("/api/v1/chat/stream", request -> ServerResponse.ok().build())
         .GET("/v1/credits/{userId}", request -> ServerResponse.ok().build())
+        .GET("/v1/credits/{userId}/settlements/{requestId}", request -> ServerResponse.ok().build())
         .GET("/actuator/health", request -> ServerResponse.ok().build())
         .build())
         .webFilter(filter(credential("support", USER, TOKEN), credential("search", OTHER_USER, OTHER_TOKEN)))
@@ -68,6 +69,16 @@ class ProjectAuthenticationFilterTest {
         client.post().uri(path).headers(headers -> headers.setBearerAuth(TOKEN))
             .header("X-User-Id", OTHER_USER.toString()).exchange()
             .expectStatus().isOk().expectBody(String.class).isEqualTo(USER.toString());
+    }
+
+    @Test
+    void protectsRequestSettlementLookupWithAccountOwnership() {
+        String path = "/v1/credits/" + USER + "/settlements/" + UUID.randomUUID();
+        client.get().uri(path).exchange().expectStatus().isUnauthorized();
+        client.get().uri(path).headers(headers -> headers.setBearerAuth(OTHER_TOKEN))
+            .exchange().expectStatus().isForbidden();
+        client.get().uri(path).headers(headers -> headers.setBearerAuth(TOKEN))
+            .exchange().expectStatus().isOk();
     }
 
     @Test

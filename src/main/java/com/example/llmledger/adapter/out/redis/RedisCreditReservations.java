@@ -6,6 +6,7 @@ import com.example.llmledger.domain.pricing.ModelTariff;
 import com.example.llmledger.domain.settlement.ModelCharge;
 import com.example.llmledger.domain.settlement.OptimizationDecision;
 import com.example.llmledger.domain.settlement.Settlement;
+import com.example.llmledger.domain.settlement.SettlementView;
 import com.example.llmledger.domain.settlement.Settlement.Hold;
 import com.example.llmledger.domain.settlement.Settlement.Outcome;
 import com.example.llmledger.domain.settlement.Settlement.Pricing;
@@ -180,6 +181,22 @@ public final class RedisCreditReservations implements CreditReservations {
             var pricing = new Pricing(Pricing.Source.PRIMARY, "phase3-v1", "expired-hold", 1);
             return settle(new Settlement(hold(id, fields), new Outcome.ExpiredReclaimed(), 0, 0, pricing), true);
         })).then();
+    }
+
+    public Mono<SettlementView> findInFlight(UUID userId, UUID requestId) {
+        return redis.<String, String>opsForHash()
+            .multiGet(requestKey(requestId), List.of("user", "state", "reserved"))
+            .handle((values, response) -> {
+                if (!userId.toString().equals(values.get(0))) {
+                    return;
+                }
+                long held = Long.parseLong(values.get(2));
+                switch (values.get(1)) {
+                    case "HELD" -> response.next(new SettlementView.Held(held));
+                    case "SETTLED" -> response.next(new SettlementView.PendingLedger(held));
+                    default -> response.error(new IllegalStateException("Unknown settlement journal state"));
+                }
+            });
     }
 
     public Mono<Long> balance(UUID userId) {

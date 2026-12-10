@@ -19,6 +19,16 @@ UUID Idempotency-Key 하나당 Lua에서 예상 최대 비용을 홀딩한다. �
 - `POST /v1/chat/completions`는 `X-User-Id`와 `Idempotency-Key`, JSON `model`, `messages`, `max_tokens`, `stream`을 받는다. 스트리밍은 SSE, 비스트리밍은 JSON으로 응답한다.
 - `GET /v1/credits/{userId}`는 Redis 가용 잔액과 PostgreSQL 누적 정산을 반환한다.
 
+### 요청별 정산 조회
+
+`GET /v1/credits/{userId}/settlements/{requestId}`에서 실행 요청의 `Idempotency-Key` UUID를 조회한다. 인증을 활성화한 환경에서는 잔액 조회와 같은 Bearer 토큰과 사용자 경로 검증을 적용한다. 요청이 없거나 해당 계정 소유가 아니면 404를 반환한다.
+
+- `HELD`는 Redis에서 확인한 홀딩 금액을 반환한다.
+- `PENDING_LEDGER`는 Redis 정산이 끝났고 PostgreSQL 확정 행이 아직 조회되지 않은 상태다.
+- `RECORDED`는 PostgreSQL 원장의 결과, 홀딩·차감·반환액, 출력 토큰, 과금 출처, 가격 정책 버전, 요청·실행 모델, 공급자와 견적 절감액을 반환한다. 기존 데이터에서 알 수 없는 메타데이터는 null이다.
+
+응답에는 프롬프트, 모델 출력, 수신 확인 토큰을 포함하지 않는다.
+
 ## 검증
 
 1. 1,000 크레딧 계정에서 800 크레딧 홀딩을 20건 동시에 요청하면 한 건만 승인된다.

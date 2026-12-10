@@ -1,6 +1,7 @@
 package com.example.llmledger.adapter.out.postgres;
 
 import com.example.llmledger.domain.settlement.Settlement;
+import com.example.llmledger.domain.settlement.SettlementView;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -87,6 +88,24 @@ public final class SettlementLedger {
                 tariff == null ? null : tariff.outputUnitPrice(), tariff == null ? null : tariff.cachedInputUnitPrice(),
                 charge == null ? 0L : charge.savedCredits());
         }
+    }
+
+    public Mono<SettlementView.Recorded> find(UUID userId, UUID requestId) {
+        return database.sql("""
+            SELECT outcome, reserved_credits, charged_credits, released_credits, streamed_tokens,
+                   billing_source, pricing_policy_version, requested_model,
+                   COALESCE(executed_model, model_id) AS executed_model, provider, saved_credits
+            FROM settlement_ledger
+            WHERE user_id = :userId AND idempotency_key = :requestId
+            """)
+            .bind("userId", userId).bind("requestId", requestId)
+            .map((row, metadata) -> new SettlementView.Recorded(row.get("outcome", String.class),
+                row.get("reserved_credits", Long.class), row.get("charged_credits", Long.class),
+                row.get("released_credits", Long.class), row.get("streamed_tokens", Long.class),
+                row.get("billing_source", String.class), row.get("pricing_policy_version", String.class),
+                row.get("requested_model", String.class), row.get("executed_model", String.class),
+                row.get("provider", String.class), row.get("saved_credits", Long.class)))
+            .one();
     }
 
     public Mono<Summary> summary(UUID userId) {
