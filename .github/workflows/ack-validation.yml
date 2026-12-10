@@ -1,10 +1,11 @@
 name: SSE ACK validation
 on:
   push:
-    branches:
-      - validation/ack-01ef6d7
+    branches: [validation/ack-01ef6d7]
 permissions:
   contents: read
+env:
+  COMPOSE_PROJECT_NAME: llm-ledger-ci
 jobs:
   integration:
     runs-on: ubuntu-24.04
@@ -17,10 +18,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: gradle
       - name: Run Docker-backed Gradle tests
+        shell: bash
         run: |
           docker info --format '{{.ServerVersion}}'
-          ./gradlew test bootJar --no-daemon
+          for attempt in 1 2 3; do
+            if ./gradlew test bootJar --no-daemon 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -q 'Received status code 429' "$RUNNER_TEMP/gradle.log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 15))"
+          done
       - name: Verify that container tests ran
         if: always()
         run: |
@@ -41,10 +52,10 @@ jobs:
               print(suite.get('name'), suite.get('tests'), 'tests')
           print('Total tests:', sum(int(suite.get('tests', '0')) for suite in suites))
           PY
-      - name: Exercise HTTP SSE and restart the gateway
+      - name: Verify SSE, ledger views, and database recovery
         run: |
           docker compose up -d --wait postgres redis wiremock
-          python3 load-tests/ack-process-smoke.py
+          python3 load-tests/ack-process-smoke.py --verify-outage
       - name: Stop validation containers
         if: always()
         run: docker compose down --volumes
