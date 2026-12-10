@@ -29,6 +29,10 @@ UUID Idempotency-Key 하나당 Lua에서 예상 최대 비용을 홀딩한다. �
 
 응답에는 프롬프트, 모델 출력, 수신 확인 토큰을 포함하지 않는다.
 
+### 계정별 정산 이력
+
+`GET /v1/credits/{userId}/settlements`는 확정 원장만 정산 시각과 요청 UUID 내림차순으로 반환한다. 적용되는 계정 인증 규칙은 요청별 조회와 같다. 기본 `limit`는 20이며 1~100 범위다. 결과가 더 있으면 `nextCursor.settledAt`과 `nextCursor.requestId`를 반환한다. 다음 요청에 두 값을 각각 `before`와 `beforeRequestId`로 함께 전달한다. 조회 가능한 확정 건이 없으면 빈 목록을 반환한다.
+
 ## 검증
 
 1. 1,000 크레딧 계정에서 800 크레딧 홀딩을 20건 동시에 요청하면 한 건만 승인된다.

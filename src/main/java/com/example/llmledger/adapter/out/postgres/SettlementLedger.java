@@ -2,10 +2,13 @@ package com.example.llmledger.adapter.out.postgres;
 
 import com.example.llmledger.domain.settlement.Settlement;
 import com.example.llmledger.domain.settlement.SettlementView;
+import io.r2dbc.spi.Row;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -90,23 +93,45 @@ public final class SettlementLedger {
         }
     }
 
+    private static final String USER_SETTLEMENTS = """
+        SELECT idempotency_key, settled_at, outcome, reserved_credits, charged_credits, released_credits,
+               streamed_tokens, billing_source, pricing_policy_version, requested_model,
+               COALESCE(executed_model, model_id) AS executed_model, provider, saved_credits
+        FROM settlement_ledger
+        WHERE user_id = :userId
+        """;
+
     public Mono<SettlementView.Recorded> find(UUID userId, UUID requestId) {
-        return database.sql("""
-            SELECT outcome, reserved_credits, charged_credits, released_credits, streamed_tokens,
-                   billing_source, pricing_policy_version, requested_model,
-                   COALESCE(executed_model, model_id) AS executed_model, provider, saved_credits
-            FROM settlement_ledger
-            WHERE user_id = :userId AND idempotency_key = :requestId
-            """)
+        return database.sql(USER_SETTLEMENTS + "AND idempotency_key = :requestId")
             .bind("userId", userId).bind("requestId", requestId)
-            .map((row, metadata) -> new SettlementView.Recorded(row.get("outcome", String.class),
-                row.get("reserved_credits", Long.class), row.get("charged_credits", Long.class),
-                row.get("released_credits", Long.class), row.get("streamed_tokens", Long.class),
-                row.get("billing_source", String.class), row.get("pricing_policy_version", String.class),
-                row.get("requested_model", String.class), row.get("executed_model", String.class),
-                row.get("provider", String.class), row.get("saved_credits", Long.class)))
-            .one();
+            .map((row, metadata) -> recorded(row)).one();
     }
+
+    public Flux<Entry> history(UUID userId, Cursor cursor, int limit) {
+        String boundary = cursor == null ? "" : "AND (settled_at, idempotency_key) < (:before, :beforeRequestId)\n";
+        var query = database.sql(USER_SETTLEMENTS + boundary + """
+            ORDER BY settled_at DESC, idempotency_key DESC
+            LIMIT :limit
+            """).bind("userId", userId).bind("limit", limit);
+        if (cursor != null) {
+            query = query.bind("before", cursor.settledAt()).bind("beforeRequestId", cursor.requestId());
+        }
+        return query.map((row, metadata) -> new Entry(row.get("idempotency_key", UUID.class),
+            row.get("settled_at", OffsetDateTime.class), recorded(row))).all();
+    }
+
+    private static SettlementView.Recorded recorded(Row row) {
+        return new SettlementView.Recorded(row.get("outcome", String.class),
+            row.get("reserved_credits", Long.class), row.get("charged_credits", Long.class),
+            row.get("released_credits", Long.class), row.get("streamed_tokens", Long.class),
+            row.get("billing_source", String.class), row.get("pricing_policy_version", String.class),
+            row.get("requested_model", String.class), row.get("executed_model", String.class),
+            row.get("provider", String.class), row.get("saved_credits", Long.class));
+    }
+
+    public record Cursor(OffsetDateTime settledAt, UUID requestId) {}
+
+    public record Entry(UUID requestId, OffsetDateTime settledAt, SettlementView.Recorded settlement) {}
 
     public Mono<Summary> summary(UUID userId) {
         return database.sql("""

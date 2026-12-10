@@ -3,10 +3,14 @@ package com.example.llmledger.adapter.in.web;
 import com.example.llmledger.adapter.out.postgres.SettlementLedger;
 import com.example.llmledger.adapter.out.redis.RedisCreditReservations;
 import com.example.llmledger.domain.settlement.SettlementView;
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
@@ -40,6 +44,31 @@ public final class CreditController {
             .switchIfEmpty(persisted)
             .map(view -> new RequestSettlement(requestId, view))
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown settlement")));
+    }
+
+    @GetMapping("/v1/credits/{userId}/settlements")
+    public Mono<SettlementHistory> history(@PathVariable UUID userId,
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime before,
+            @RequestParam(required = false) UUID beforeRequestId) {
+        if (limit < 1 || limit > 100 || (before == null) != (beforeRequestId == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use limit 1–100 and supply both cursor fields");
+        }
+        var cursor = before == null ? null : new SettlementLedger.Cursor(before, beforeRequestId);
+        return ledger.history(userId, cursor, limit + 1).collectList().map(entries -> {
+            if (entries.size() <= limit) {
+                return new SettlementHistory(entries, null);
+            }
+            var last = entries.get(limit - 1);
+            return new SettlementHistory(entries.subList(0, limit),
+                new SettlementLedger.Cursor(last.settledAt(), last.requestId()));
+        });
+    }
+
+    public record SettlementHistory(List<SettlementLedger.Entry> entries, SettlementLedger.Cursor nextCursor) {
+        public SettlementHistory {
+            entries = List.copyOf(entries);
+        }
     }
 
     public record RequestSettlement(UUID requestId, SettlementView settlement) {}

@@ -363,6 +363,38 @@ class GatewayContainersTest {
     }
 
     @Test
+    void pagesOnlyOwnedSettlementsAcrossEqualTimestamps() {
+        UUID owner = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        var descending = Flux.just(first, second).sort((left, right) ->
+            right.toString().compareTo(left.toString())).collectList();
+        var ledger = new SettlementLedger(sql);
+        var controller = new CreditController(reservations, ledger);
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "fixture", 1);
+        var rows = java.util.List.of(
+            new Settlement(new Hold(first, owner, HASH, 100), new Settlement.Outcome.Completed(), 25, 25, pricing),
+            new Settlement(new Hold(second, owner, HASH, 100), new Settlement.Outcome.Completed(), 30, 30, pricing),
+            new Settlement(new Hold(UUID.randomUUID(), other, HASH, 100), new Settlement.Outcome.Completed(), 40, 40, pricing));
+
+        var exercise = seed(owner, 1000).then(seed(other, 1000)).then(ledger.recordBatch(rows))
+            .then(descending).flatMap(expected -> controller.history(owner, 1, null, null)
+                .flatMap(page -> {
+                    assertEquals(expected.getFirst(), page.entries().getFirst().requestId());
+                    var cursor = page.nextCursor();
+                    assertEquals(expected.getFirst(), cursor.requestId());
+                    return controller.history(owner, 1, cursor.settledAt(), cursor.requestId())
+                        .doOnNext(next -> {
+                            assertEquals(expected.getLast(), next.entries().getFirst().requestId());
+                            assertEquals(cursor.settledAt(), next.entries().getFirst().settledAt());
+                            assertNull(next.nextCursor());
+                        });
+                }));
+        StepVerifier.create(exercise).expectNextCount(1).expectComplete().verify(LIMIT);
+    }
+
+    @Test
     void usesFallbackForHalfOfRequestsAndRecordsItsRate() {
         UUID user = UUID.randomUUID();
         var models = springAiModels();
