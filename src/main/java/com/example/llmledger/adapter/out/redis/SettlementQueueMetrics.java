@@ -10,10 +10,12 @@ import java.util.function.ToDoubleFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -56,7 +58,15 @@ public final class SettlementQueueMetrics {
             sample -> (System.nanoTime() - sample.observedAt()) / 1_000_000_000.0);
     }
 
-    @Scheduled(fixedDelayString = "${gateway.settlement.metrics-delay:PT5S}")
+    @Bean(defaultCandidate = false)
+    static ThreadPoolTaskScheduler settlementMetricsScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("settlement-metrics-");
+        return scheduler;
+    }
+
+    @Scheduled(fixedDelayString = "${gateway.settlement.metrics-delay:PT5S}",
+        scheduler = "settlementMetricsScheduler")
     public Mono<Void> refresh() {
         return Mono.defer(() -> redis.execute(LOAD,
                 List.of(RedisCreditReservations.OUTBOX, SettlementDeadLetters.STREAM), List.of()).single())
