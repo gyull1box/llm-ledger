@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import json
 import subprocess
@@ -152,7 +153,60 @@ def stop(app):
         app.wait(timeout=10)
 
 
+def redis(*arguments):
+    return subprocess.check_output(["docker", "compose", "exec", "-T", "redis",
+        "redis-cli", "--raw", *arguments], text=True).strip()
+
+
+def exercise_database_outage(expected_charge):
+    request_id = str(uuid.uuid4())
+    with event_stream(request_id) as stream:
+        terminal = list(events(stream))[-1]
+    balance_key = "user:credit:" + ACCOUNT
+    journal = "billing:request:" + request_id
+    held_state = get_json(f"/v1/credits/{ACCOUNT}/settlements/{request_id}")["settlement"]
+    balance_before = int(redis("GET", balance_key)) + held_state["heldCredits"]
+
+    subprocess.run(["docker", "compose", "stop", "--timeout", "2", "postgres"], check=True)
+    try:
+        accepted_at = time.monotonic()
+        assert acknowledge(request_id, terminal) == 204
+        deadline = accepted_at + 30
+        while time.monotonic() < deadline:
+            if int(redis("XLEN", "settlement:dlq")) and not redis("ZSCORE", "billing:outbox", request_id):
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("Settlement did not move to the dead-letter stream")
+        assert redis("HGET", journal, "state") == "SETTLED"
+        assert int(redis("GET", balance_key)) == balance_before - expected_charge
+        print(f"Database outage: DLQ isolated one finalized charge after {time.monotonic() - accepted_at:.2f}s", flush=True)
+    finally:
+        subprocess.run(["docker", "compose", "up", "-d", "--wait", "postgres"], check=True)
+    restored_at = time.monotonic()
+    recorded = await_record(request_id)
+    assert recorded["outcome"] == "COMPLETED" and recorded["settledCredits"] == expected_charge, recorded
+    deadline = time.monotonic() + 10
+    while int(redis("XLEN", "settlement:dlq")):
+        if time.monotonic() >= deadline:
+            raise AssertionError("Recovered dead-letter record was not acknowledged")
+        time.sleep(.25)
+    assert not redis("ZSCORE", "billing:outbox", request_id)
+    assert int(redis("GET", balance_key)) == balance_before - expected_charge
+    assert postgres(f"SELECT count(*) FROM settlement_ledger WHERE idempotency_key = '{request_id}'") == "1"
+    with request(f"/v1/credits/{ACCOUNT}") as response:
+        credits = json.load(response)
+    assert credits["balanceCredits"] == int(postgres(
+        f"SELECT balance_credits FROM user_credits WHERE user_id = '{ACCOUNT}'"))
+    print(f"Database recovery: one ledger row, matching balances, and empty retry queues after {time.monotonic() - restored_at:.2f}s", flush=True)
+    return request_id, recorded
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--verify-outage", action="store_true",
+                        help="Stop and restart PostgreSQL in the isolated test Compose project.")
+    options = parser.parse_args()
     subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
         "-U", "gateway", "-d", "gateway", "-c",
         f"INSERT INTO user_credits(user_id, balance_credits) VALUES ('{ACCOUNT}', 2000), ('{OTHER}', 2000)"],
@@ -206,7 +260,11 @@ def main():
             assert credits["settlement"]["requests"] == 3, credits
             assert credits["balanceCredits"] == 2000 - normal["settledCredits"] - boundary_record["settledCredits"] - recovered["settledCredits"], credits
             print("HTTP SSE: disconnected stream recovered after JVM kill/restart without additional charge", flush=True)
-            assert_ledger_views({normal_id: normal, boundary_id: boundary_record, recovered_id: recovered})
+            expected = {normal_id: normal, boundary_id: boundary_record, recovered_id: recovered}
+            if options.verify_outage:
+                outage_id, outage = exercise_database_outage(normal["settledCredits"])
+                expected[outage_id] = outage
+            assert_ledger_views(expected)
         except BaseException:
             log.flush()
             log.seek(0)

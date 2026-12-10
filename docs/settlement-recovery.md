@@ -1,0 +1,28 @@
+# 정산 원장 장애 대응
+
+## 감지
+
+| 지표 | 확인 명령 | 판단 기준 |
+|---|---|---|
+| PostgreSQL 연결 | 게이트웨이 `/actuator/health`의 R2DBC 상태 또는 PostgreSQL `pg_isready` | 연결 불가가 지속되면 원장 적재가 지연된다. |
+| 아웃박스 대기 | `ZCARD billing:outbox`, `ZRANGE billing:outbox 0 0 WITHSCORES` | 대기량이 여러 릴레이 주기 동안 늘면 적재 지연을 조사한다. 선두 점수는 다음 처리 가능 시각의 Unix 밀리초이며, 재시도로 바뀔 수 있다. |
+| 격리 및 재처리 | `XLEN settlement:dlq`, `XPENDING settlement:dlq settlement-recovery` | 새 격리 항목이 생기거나 복구 후 여러 재처리 주기 동안 보류가 줄지 않으면 해당 요청 ID와 오류 로그를 대조한다. |
+
+## 복구
+
+1. PostgreSQL 네트워크, 접속 자격 증명, 읽기·쓰기 가능 여부와 디스크 상태를 확인하고 원인을 복구한다.
+2. 릴레이와 복구 워커가 실행 중인지 확인한다. 정상 상태에서 릴레이는 1초, 복구 워커는 10초 간격으로 실행된다. 실패한 정산은 Redis 아웃박스 또는 DLQ에 남고 복구 워커가 다시 적재한다. 재처리에는 기존 요청 UUID를 사용한다.
+3. 실패한 요청 ID로 확정 행과 계정 잔액을 대조한다. 요청별 조회가 `RECORDED`이고 원장 행이 한 건이며, 해당 작업들이 아웃박스와 DLQ에서 빠졌는지 확인한다. 다른 트래픽이 없다면 Redis와 PostgreSQL 잔액도 일치해야 한다.
+4. 특정 정산이 반복해서 남으면 요청 ID, 워커 오류, 원장 제약 조건을 확인한다. 원인 해결 후 기존 워커의 재처리를 확인한다. 수동 `XACK`이나 Redis 키 삭제는 아직 원장에 들어가지 않은 정산을 잃을 수 있다.
+
+## 격리 환경 재현
+
+Java 25와 Docker를 사용하는 검증 전용 Compose 프로젝트에서 실행한다. `--verify-outage`는 해당 프로젝트의 PostgreSQL을 중지하고 테스트가 끝날 때 다시 시작한다.
+
+```bash
+docker compose up -d --wait postgres redis wiremock
+./gradlew bootJar
+python3 load-tests/ack-process-smoke.py --verify-outage
+```
+
+예를 들어 최종 ACK 후 PostgreSQL에 연결할 수 없을 때 Redis가 차감을 확정하고 원장 쓰기 이벤트를 DLQ로 이관한다. PostgreSQL이 돌아오면 같은 요청 ID가 원장에 한 번 기록되고, 재시도 큐가 비며 Redis와 PostgreSQL 잔액이 일치한다.
