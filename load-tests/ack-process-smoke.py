@@ -123,6 +123,7 @@ def start(log):
         "--gateway.authentication.enabled=true",
         "--gateway.settlement.ack-projects=qa",
         "--gateway.settlement.metrics-delay=PT0.2S",
+        "--gateway.settlement.alert.stale-after=PT3S",
         "--management.endpoints.web.exposure.include=health,metrics",
         f"--gateway.settlement.ack-wait=PT{WAIT_SECONDS}S",
         "--gateway.authentication.credentials[0].project-id=qa",
@@ -160,14 +161,16 @@ def redis(*arguments):
         "redis-cli", "--raw", *arguments], text=True).strip()
 
 
-def await_metric(name, expected):
+def await_metric(name, expected, tag=None, require_fresh=True):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        metric = get_json("/actuator/metrics/" + name)
+        query = "" if tag is None else "?" + urllib.parse.urlencode({"tag": tag})
+        metric = get_json("/actuator/metrics/" + name + query)
         value = metric["measurements"][0]["value"]
         if value == expected:
-            age = get_json("/actuator/metrics/settlement.metrics.sample.age")["measurements"][0]["value"]
-            assert 0 <= age < 5, age
+            if require_fresh:
+                age = get_json("/actuator/metrics/settlement.metrics.sample.age")["measurements"][0]["value"]
+                assert 0 <= age < 5, age
             return
         time.sleep(.1)
     raise AssertionError(f"{name} did not reach {expected}; last value was {value}")
@@ -208,6 +211,7 @@ def exercise_database_outage(expected_charge):
         else:
             raise AssertionError("Settlement did not move to the dead-letter stream")
         await_metric("settlement.dlq.pending", 1)
+        await_metric("settlement.alert.active", 1, "condition:DEAD_LETTERS")
         assert redis("HGET", journal, "state") == "SETTLED"
         assert int(redis("GET", balance_key)) == balance_before - expected_charge
         print(f"Database outage: DLQ isolated one finalized charge after {time.monotonic() - accepted_at:.2f}s", flush=True)
@@ -222,6 +226,7 @@ def exercise_database_outage(expected_charge):
             raise AssertionError("Recovered dead-letter record was not acknowledged")
         time.sleep(.25)
     await_metric("settlement.dlq.pending", 0)
+    await_metric("settlement.alert.active", 0, "condition:DEAD_LETTERS")
     await_metric("settlement.outbox.pending", 0)
     assert not redis("ZSCORE", "billing:outbox", request_id)
     assert int(redis("GET", balance_key)) == balance_before - expected_charge
@@ -234,10 +239,31 @@ def exercise_database_outage(expected_charge):
     return request_id, recorded
 
 
+def exercise_sample_alert():
+    subprocess.run(["docker", "compose", "pause", "redis"], check=True)
+    try:
+        await_metric("settlement.alert.active", 1, "condition:STALE_SAMPLE", require_fresh=False)
+    finally:
+        subprocess.run(["docker", "compose", "unpause", "redis"], check=True)
+    await_metric("settlement.alert.active", 0, "condition:STALE_SAMPLE")
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        log = Path("build/ack-process-gateway.log").read_text()
+        if all(f"Settlement alert resolved: condition={condition}" in log
+               for condition in ("DEAD_LETTERS", "STALE_SAMPLE")):
+            for condition in ("DEAD_LETTERS", "STALE_SAMPLE"):
+                assert log.count(f"Settlement alert opened: condition={condition}") == 1, condition
+                assert log.count(f"Settlement alert resolved: condition={condition}") == 1, condition
+            print("Settlement alerts: DLQ and stale Redis sample each opened and resolved exactly once", flush=True)
+            return
+        time.sleep(.1)
+    raise AssertionError("Settlement alert transitions were not recorded")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--verify-outage", action="store_true",
-                        help="Stop and restart PostgreSQL in the isolated test Compose project.")
+                        help="Interrupt PostgreSQL and Redis in the isolated test Compose project.")
     options = parser.parse_args()
     subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
         "-U", "gateway", "-d", "gateway", "-c",
@@ -298,6 +324,8 @@ def main():
                 outage_id, outage = exercise_database_outage(normal["settledCredits"])
                 expected[outage_id] = outage
             assert_ledger_views(expected)
+            if options.verify_outage:
+                exercise_sample_alert()
         except BaseException:
             log.flush()
             log.seek(0)
