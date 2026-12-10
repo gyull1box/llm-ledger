@@ -23,6 +23,11 @@ class ProjectAuthenticationFilterTest {
     private final WebTestClient client = WebTestClient.bindToRouterFunction(RouterFunctions.route()
         .POST("/v1/chat/analyze", request -> ServerResponse.ok().build())
         .POST("/v1/chat/completions", request -> ServerResponse.ok().build())
+        .POST("/v1/chat/completions/{id}/ack", request -> {
+            var principal = (ProjectAuthenticationFilter.Credential) request
+                .attribute(ProjectAuthenticationFilter.PRINCIPAL).orElseThrow();
+            return ServerResponse.ok().bodyValue(principal.userId().toString());
+        })
         .POST("/api/v1/chat/stream", request -> ServerResponse.ok().build())
         .GET("/v1/credits/{userId}", request -> ServerResponse.ok().build())
         .GET("/actuator/health", request -> ServerResponse.ok().build())
@@ -54,6 +59,15 @@ class ProjectAuthenticationFilterTest {
             .header("X-User-Id", USER.toString()).exchange().expectStatus().isUnauthorized();
         client.post().uri("/v1/chat/analyze").headers(headers -> headers.setBearerAuth(TOKEN))
             .header("X-User-Id", USER.toString(), OTHER_USER.toString()).exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void derivesAckIdentityFromAuthenticatedPrincipal() {
+        String path = "/v1/chat/completions/" + UUID.randomUUID() + "/ack";
+        client.post().uri(path).exchange().expectStatus().isUnauthorized();
+        client.post().uri(path).headers(headers -> headers.setBearerAuth(TOKEN))
+            .header("X-User-Id", OTHER_USER.toString()).exchange()
+            .expectStatus().isOk().expectBody(String.class).isEqualTo(USER.toString());
     }
 
     @Test

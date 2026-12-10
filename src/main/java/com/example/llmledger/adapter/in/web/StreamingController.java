@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -32,16 +33,22 @@ import tools.jackson.databind.json.JsonMapper;
 public final class StreamingController {
     private final Gateway gateway;
     private final CompletionExecution execution;
+    private final DeliveryAcknowledgements acknowledgements;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public StreamingController(Gateway gateway) {
         this(gateway, null);
     }
 
-    @Autowired
     public StreamingController(Gateway gateway, CompletionExecution execution) {
+        this(gateway, execution, null);
+    }
+
+    @Autowired
+    StreamingController(Gateway gateway, CompletionExecution execution, DeliveryAcknowledgements acknowledgements) {
         this.gateway = gateway;
         this.execution = execution;
+        this.acknowledgements = acknowledgements;
     }
 
     @PostMapping(path = "/api/v1/chat/stream", consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -64,7 +71,18 @@ public final class StreamingController {
     public Mono<ResponseEntity<?>> complete(
             @RequestHeader("Idempotency-Key") UUID requestId,
             @RequestHeader("X-User-Id") UUID userId,
-            @RequestBody CompletionRequest request) {
+            @RequestHeader(name = "X-Settlement-Mode", required = false) String settlementMode,
+            @RequestBody CompletionRequest request, ServerWebExchange exchange) {
+        boolean clientAck = "client-ack".equals(settlementMode);
+        if (settlementMode != null && (!clientAck || !request.stream())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "client-ack requires a streaming request");
+        }
+        if (clientAck) {
+            if (acknowledgements == null) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Client ACK is unavailable");
+            }
+            acknowledgements.authorize(exchange);
+        }
         if (request.model() == null || request.model().isBlank() || request.messages() == null
                 || request.messages().isEmpty() || request.messages().size() > 32
                 || request.maxTokens() < 1 || request.maxTokens() > 4096
@@ -75,10 +93,11 @@ public final class StreamingController {
 
         String completionId = "chatcmpl-" + requestId;
         long created = Instant.now().getEpochSecond();
-        String hash = request.quoteId() == null && request.selectedOptionId() == null && request.acceptOptimization() == null
+        String originalHash = request.quoteId() == null && request.selectedOptionId() == null && request.acceptOptimization() == null
             ? hash(json.writeValueAsString(new OriginalCompletionRequest(request.model(), request.messages(),
                 request.maxTokens(), request.stream(), request.cache())))
             : hash(json.writeValueAsString(request));
+        String hash = clientAck ? hash("client-ack\n" + originalHash) : originalHash;
         var input = new ChatInput(request.messages());
         boolean cache = !Boolean.FALSE.equals(request.cache());
         var command = new CompletionExecution.Command(requestId, userId, hash, request.model(), input,
@@ -89,7 +108,19 @@ public final class StreamingController {
         return run.onErrorMap(ReservationRejected.class, StreamingController::rejection)
             .onErrorMap(CompletionExecution.InvalidSelection.class,
                 error -> new ResponseStatusException(HttpStatus.BAD_REQUEST, error.getMessage()))
-            .flatMap(resolved -> response(request.stream(), completionId, created, resolved));
+            .flatMap(resolved -> clientAck
+                ? ackResponse(requestId, userId, completionId, created, resolved)
+                : response(request.stream(), completionId, created, resolved));
+    }
+
+    private Mono<ResponseEntity<?>> ackResponse(UUID requestId, UUID userId, String completionId, long created,
+                                               CompletionExecution.Run run) {
+        var terminal = new Completion(completionId, "chat.completion.chunk", created, run.model(),
+            List.of(new Choice(0, null, new Delta(null), "stop")));
+        var events = acknowledgements.events(requestId, userId, httpErrors(run.output()),
+            text -> new Completion(completionId, "chat.completion.chunk", created, run.model(),
+                List.of(new Choice(0, null, new Delta(text), null))), terminal);
+        return Mono.just(ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body(events));
     }
 
     private Mono<ResponseEntity<?>> response(boolean stream, String completionId, long created, CompletionExecution.Run run) {

@@ -16,6 +16,7 @@ import com.example.llmledger.adapter.out.postgres.SettlementLedger;
 import com.example.llmledger.adapter.out.postgres.SettlementLedgerService;
 import com.example.llmledger.adapter.out.postgres.SettlementOutboxRelay;
 import com.example.llmledger.adapter.out.redis.RedisCreditReservations;
+import com.example.llmledger.adapter.out.redis.RedisDeliveryReceipts;
 import com.example.llmledger.application.gateway.StreamingSettlement.Chunk;
 import com.example.llmledger.application.port.CreditReservations.Decision;
 import com.example.llmledger.domain.pricing.LlmProvider;
@@ -223,6 +224,109 @@ class GatewayContainersTest {
             assertEquals(0L, result.getT1().get("charged_credits"));
             assertEquals(200L, result.getT1().get("released_credits"));
             assertEquals(1000L, result.getT2());
+        }).expectComplete().verify(LIMIT);
+    }
+
+    @Test
+    void validatesDeliveryReceiptsAndKeepsOnlyCumulativeConfirmedUsage() {
+        UUID user = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var hold = new Hold(id, user, HASH, 1000);
+        var redis = new ReactiveStringRedisTemplate(redisFactory);
+        var receipts = new RedisDeliveryReceipts(redis, Duration.ofSeconds(15));
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "test", 1);
+        var first = new Settlement(hold, new Settlement.Outcome.Failed(), 20, 20, pricing);
+        var last = new Settlement(hold, new Settlement.Outcome.Completed(), 20, 30, pricing);
+
+        var exercise = seed(user, 1000).then(reservations.reserve(hold))
+            .then(receipts.issue(first, false)).cast(RedisDeliveryReceipts.Issue.Issued.class)
+            .flatMap(initial -> receipts.issue(last, true).cast(RedisDeliveryReceipts.Issue.Issued.class)
+                .flatMap(terminal -> {
+                    var one = initial.receipt();
+                    var two = terminal.receipt();
+                    assertEquals(1, one.sequence());
+                    assertEquals(2, two.sequence());
+                    return receipts.acknowledge(id, UUID.randomUUID(), two.sequence(), two.receipt())
+                        .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.INACTIVE, result))
+                        .then(receipts.acknowledge(id, user, two.sequence(), one.receipt()))
+                        .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.INVALID, result))
+                        .then(receipts.acknowledge(id, user, two.sequence(), two.receipt()))
+                        .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.FINAL, result))
+                        .then(receipts.acknowledge(id, user, one.sequence(), one.receipt()))
+                        .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.DUPLICATE, result))
+                        .then(receipts.acknowledge(id, user, two.sequence(), two.receipt()))
+                        .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.DUPLICATE, result));
+                }))
+            .then(redis.<String, String>opsForHash().get("billing:request:" + id, "ack_checkpoint"))
+            .doOnNext(snapshot -> assertTrue(snapshot.contains("\"30\"")))
+            .then(relay.flush())
+            .then(redis.hasKey("billing:receipts:" + id))
+            .doOnNext(exists -> assertEquals(false, exists))
+            .then(ledger(id)).doOnNext(entry -> {
+                assertEquals("SETTLED", entry.get("status"));
+                assertEquals(30L, entry.get("charged_credits"));
+            }).then();
+
+        StepVerifier.create(exercise).expectComplete().verify(LIMIT);
+    }
+
+    @Test
+    void recoversOnlyConfirmedOutputAfterAckStreamLosesItsLease() {
+        UUID user = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var hold = new Hold(id, user, HASH, 1000);
+        var redis = new ReactiveStringRedisTemplate(redisFactory);
+        var receipts = new RedisDeliveryReceipts(redis, Duration.ofSeconds(15));
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "test", 1);
+        var confirmed = new Settlement(hold, new Settlement.Outcome.Failed(), 20, 20, pricing);
+        var unconfirmed = new Settlement(hold, new Settlement.Outcome.Failed(), 45, 45, pricing);
+
+        var exercise = seed(user, 1000).then(reservations.reserve(hold))
+            .then(receipts.issue(confirmed, false)).cast(RedisDeliveryReceipts.Issue.Issued.class)
+            .flatMap(issued -> receipts.acknowledge(id, user, issued.receipt().sequence(), issued.receipt().receipt()))
+            .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.ACCEPTED, result))
+            .then(receipts.issue(unconfirmed, false))
+            .then(redis.delete("hold:" + id))
+            .then(redis.delete("billing:receipts:" + id))
+            .then(redis.opsForZSet().add("hold:expirations", id.toString(), 0))
+            .then(relay.flush()).then(relay.flush())
+            .then(ledger(id).zipWith(reservations.balance(user)));
+
+        StepVerifier.create(exercise).assertNext(result -> {
+            assertEquals("FAILED", result.getT1().get("status"));
+            assertEquals(20L, result.getT1().get("charged_credits"));
+            assertEquals(980L, result.getT2());
+        }).expectComplete().verify(LIMIT);
+    }
+
+    @Test
+    void pausesReceiptIssuanceUntilAnAckFreesSpaceAndRejectsLateFinalAck() {
+        UUID user = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var hold = new Hold(id, user, HASH, 1000);
+        var redis = new ReactiveStringRedisTemplate(redisFactory);
+        var receipts = new RedisDeliveryReceipts(redis, Duration.ofSeconds(15));
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "test", 1);
+        var partial = new Settlement(hold, new Settlement.Outcome.Failed(), 20, 20, pricing);
+        var completion = new Settlement(hold, new Settlement.Outcome.Completed(), 20, 30, pricing);
+
+        var exercise = seed(user, 1000).then(reservations.reserve(hold))
+            .thenMany(Flux.range(0, 32).concatMap(ignored -> receipts.issue(partial, false)))
+            .cast(RedisDeliveryReceipts.Issue.Issued.class).last()
+            .flatMap(last -> receipts.issue(completion, true).doOnNext(result ->
+                    assertTrue(result instanceof RedisDeliveryReceipts.Issue.WindowFull))
+                .then(receipts.acknowledge(id, user, last.receipt().sequence(), last.receipt().receipt()))
+                .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.ACCEPTED, result)))
+            .then(receipts.issue(completion, true)).cast(RedisDeliveryReceipts.Issue.Issued.class)
+            .flatMap(finalIssue -> redis.<String, String>opsForHash().put("billing:request:" + id, "ack_until", "1")
+                .then(redis.opsForZSet().add("hold:expirations", id.toString(), 0))
+                .then(receipts.acknowledge(id, user, finalIssue.receipt().sequence(), finalIssue.receipt().receipt()))
+                .doOnNext(result -> assertEquals(RedisDeliveryReceipts.Acknowledgement.INACTIVE, result)))
+            .then(relay.flush()).then(ledger(id));
+
+        StepVerifier.create(exercise).assertNext(result -> {
+            assertEquals("FAILED", result.get("status"));
+            assertEquals(20L, result.get("charged_credits"));
         }).expectComplete().verify(LIMIT);
     }
 

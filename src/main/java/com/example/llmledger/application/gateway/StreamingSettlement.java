@@ -48,20 +48,34 @@ public final class StreamingSettlement {
     }
 
     Flux<String> handoff(String text, Settlement partial) {
-        // Checkpoint after downstream onNext, and finish the write before handing off another chunk.
-        return Flux.just(text).concatWith(Mono.defer(() -> reservations.checkpoint(partial)).then(Mono.empty()));
+        return Flux.deferContextual(context -> {
+            var delivery = context.<ClientDelivery>getOrEmpty(ClientDelivery.class);
+            if (delivery.isPresent()) {
+                delivery.get().output(partial);
+                return Flux.just(text);
+            }
+            // Checkpoint after downstream onNext and before handing off another chunk.
+            return Flux.just(text).concatWith(Mono.defer(() -> reservations.checkpoint(partial)).then(Mono.empty()));
+        });
     }
 
     Flux<String> execute(Hold hold, Supplier<Execution> factory) {
-        return Flux.usingWhen(
+        return Flux.deferContextual(context -> Flux.usingWhen(
             Mono.fromSupplier(() -> new Session(Mono.defer(() -> reservations.reserve(hold)).cache(),
-                factory.get(), new AtomicBoolean())),
-            session -> session.reservation().flatMapMany(decision -> decision == Decision.ACCEPTED
-                ? session.execution().output() : Flux.error(new ReservationRejected(decision))),
+                factory.get(), new AtomicBoolean(), context.getOrDefault(ClientDelivery.class, null))),
+            session -> session.reservation().flatMapMany(decision -> {
+                if (decision != Decision.ACCEPTED) {
+                    return Flux.error(new ReservationRejected(decision));
+                }
+                if (session.delivery() != null) {
+                    session.delivery().activate();
+                }
+                return session.execution().output();
+            }),
             session -> settle(session, new Outcome.Completed()),
             (session, error) -> settle(session, new Outcome.Failed()),
             session -> settle(session, new Outcome.Cancelled())
-        );
+        ));
     }
 
     private Mono<Void> settle(Session session, Outcome outcome) {
@@ -71,12 +85,23 @@ public final class StreamingSettlement {
         // The same cached result covers cancellation while Redis is still replying.
         return session.reservation().onErrorComplete()
             .filter(decision -> decision == Decision.ACCEPTED)
-            .flatMap(ignored -> reservations.settle(session.execution().settlement().apply(outcome)));
+            .flatMap(ignored -> {
+                var snapshot = session.execution().settlement().apply(outcome);
+                if (session.delivery() == null) {
+                    return reservations.settle(snapshot);
+                }
+                session.delivery().activate();
+                if (outcome instanceof Outcome.Completed) {
+                    session.delivery().complete(snapshot);
+                    return Mono.empty();
+                }
+                return session.delivery().close();
+            });
     }
 
     record Execution(Flux<String> output, Function<Outcome, Settlement> settlement) {}
 
-    private record Session(Mono<Decision> reservation, Execution execution, AtomicBoolean finished) {}
+    private record Session(Mono<Decision> reservation, Execution execution, AtomicBoolean finished, ClientDelivery delivery) {}
 
     private record Meter(long tokens, Pricing pricing, boolean closed) {
         Meter admit(PricedChunk priced, Hold hold) {

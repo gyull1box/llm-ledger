@@ -29,6 +29,9 @@ import reactor.core.publisher.Mono;
 @ConditionalOnProperty(prefix = "gateway.authentication", name = "enabled", havingValue = "true")
 @EnableConfigurationProperties(ProjectAuthenticationFilter.Properties.class)
 class ProjectAuthenticationFilter implements WebFilter {
+    static final String PRINCIPAL = ProjectAuthenticationFilter.class.getName();
+    private static final PathPattern ACK =
+        PathPatternParser.defaultInstance.parse("/v1/chat/completions/{requestId}/ack");
     private static final String USER_HEADER = "X-User-Id";
     private static final PathPattern CREDITS =
         PathPatternParser.defaultInstance.parse("/v1/credits/{userId}");
@@ -63,7 +66,8 @@ class ProjectAuthenticationFilter implements WebFilter {
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         PathContainer path = exchange.getRequest().getPath().pathWithinApplication();
         var credit = CREDITS.matchAndExtract(path);
-        if (credit == null && CHAT.stream().noneMatch(pattern -> pattern.matches(path))) {
+        boolean ack = ACK.matches(path);
+        if (!ack && credit == null && CHAT.stream().noneMatch(pattern -> pattern.matches(path))) {
             return chain.filter(exchange);
         }
 
@@ -77,10 +81,11 @@ class ProjectAuthenticationFilter implements WebFilter {
         }
 
         String userId = credit == null ? singleHeader(headers, USER_HEADER) : credit.getUriVariables().get("userId");
-        if (userId == null || !credential.userId().toString().equalsIgnoreCase(userId)) {
+        if (!ack && (userId == null || !credential.userId().toString().equalsIgnoreCase(userId))) {
             exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
             return exchange.getResponse().setComplete();
         }
+        exchange.getAttributes().put(PRINCIPAL, credential);
         return chain.filter(exchange);
     }
 

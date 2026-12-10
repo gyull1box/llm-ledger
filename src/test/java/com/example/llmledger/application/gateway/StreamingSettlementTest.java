@@ -76,6 +76,40 @@ class StreamingSettlementTest {
         assertEquals(List.of(2L, 2L), reservations.entries.stream().map(Settlement::chargedCredits).toList());
     }
 
+    @Test
+    void exposesSnapshotsForReceiptIssuanceAndDefersOrdinarySettlement() {
+        var reservations = new Reservations(Mono.just(CreditReservations.Decision.ACCEPTED));
+        var gateway = new StreamingSettlement(reservations);
+        var delivery = new ClientDelivery(Mono::empty);
+
+        var stream = gateway.streamPriced(hold, pricing, 3, () -> Flux.just(
+                new StreamingSettlement.PricedChunk(new Chunk("first", 2), pricing),
+                new StreamingSettlement.PricedChunk(new Chunk("second", 1), pricing)))
+            .concatMap(text -> Mono.just(delivery.snapshot(false).chargedCredits()), 0)
+            .contextWrite(context -> context.put(ClientDelivery.class, delivery));
+
+        StepVerifier.create(stream).expectNext(2L, 3L).verifyComplete();
+        assertEquals(6L, delivery.snapshot(true).chargedCredits());
+        assertEquals(List.of(), reservations.entries);
+    }
+
+    @Test
+    void closesAckWindowWhenCancellationRacesReservation() {
+        var reply = Sinks.<CreditReservations.Decision>one();
+        var reservations = new Reservations(reply.asMono());
+        var gateway = new StreamingSettlement(reservations);
+        var closes = new AtomicInteger();
+        var delivery = new ClientDelivery(() -> Mono.fromRunnable(closes::incrementAndGet));
+
+        StepVerifier.create(gateway.stream(hold, pricing, Flux::never)
+                .contextWrite(context -> context.put(ClientDelivery.class, delivery)))
+            .thenCancel().verify(Duration.ofSeconds(2));
+        reply.emitValue(CreditReservations.Decision.ACCEPTED, Sinks.EmitFailureHandler.FAIL_FAST);
+
+        assertEquals(1, closes.get());
+        assertEquals(List.of(), reservations.entries);
+    }
+
     private static final class Reservations implements CreditReservations {
         private final Mono<Decision> reply;
         private final AtomicInteger reserveCount = new AtomicInteger();

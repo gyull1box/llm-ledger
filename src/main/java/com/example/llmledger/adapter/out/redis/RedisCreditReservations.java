@@ -148,7 +148,7 @@ public final class RedisCreditReservations implements CreditReservations {
             .then();
     }
 
-    private static List<String> arguments(Settlement settlement, boolean expired) {
+    static List<String> arguments(Settlement settlement, boolean expired) {
         var pricing = settlement.pricing();
         var arguments = new ArrayList<>(List.of(settlement.hold().requestId().toString(),
             Long.toString(settlement.chargedCredits()), Long.toString(settlement.streamedTokens()),

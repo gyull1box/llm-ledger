@@ -105,6 +105,14 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/v1/chat/analyze `
 응답의 `quoteId`와 구조화 프롬프트, 피드백, 토큰 상한 및 추정 절감량을 확인한다. 견적은 Redis에 300초 동안 저장된다. 유사 이력 경고는 최근 하루 동안의 만료되지 않은 사용자별 기본 로컬 해시 캐시를 조회한다. Ollama 프로필에서도 진단은 로컬 해시를 사용하므로 Ollama 벡터로 생성한 캐시 항목은 이 조회에 포함되지 않는다. 승인 실행은 아래 모델 견적 선택 예제를 사용한다.
 
 
+## SSE 수신 확인 정산
+
+인증을 활성화한 환경에서 `gateway.settlement.ack-projects`에 신뢰된 프로젝트 ID를 쉼표로 구분해 등록한다. 해당 프로젝트는 `POST /v1/chat/completions`에 `X-Settlement-Mode: client-ack`와 `"stream": true`를 지정할 수 있다. 일반 요청에는 기존 전달 기준이 적용된다.
+
+출력과 종료 청크의 JSON에는 `sequence`와 `receipt`가 포함된다. 순서대로 처리한 마지막 청크의 두 값을 같은 Bearer 토큰으로 `POST /v1/chat/completions/{requestId}/ack`에 보내면 204를 반환한다. `requestId`에는 처음 보낸 `Idempotency-Key` UUID를 사용한다. `[DONE]`은 스트림 종료 표시다.
+
+최종 ACK는 정상 완료 사용량을 확정한다. 연결이 끊기거나 최종 ACK가 없으면 대기 시간 뒤 확인된 출력 요금만 청구한다. 기본 대기 시간은 15초이며 `gateway.settlement.ack-wait`로 조정할 수 있다. 미확인 이벤트가 32개 쌓이면 추가 발급을 대기한다.
+
 ## 보안 마스킹과 원장 대사
 
 다이어그램은 PII 마스킹과 복원, 관리자 원장 대사 흐름을 함께 보여준다.
