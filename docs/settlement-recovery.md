@@ -8,6 +8,20 @@
 | 아웃박스 대기 | `ZCARD billing:outbox`, `ZRANGE billing:outbox 0 0 WITHSCORES` | 대기량이 여러 릴레이 주기 동안 늘면 적재 지연을 조사한다. 선두 점수는 다음 처리 가능 시각의 Unix 밀리초이며, 재시도로 바뀔 수 있다. |
 | 격리 및 재처리 | `XLEN settlement:dlq`, `XPENDING settlement:dlq settlement-recovery` | 새 격리 항목이 생기거나 복구 후 여러 재처리 주기 동안 보류가 줄지 않으면 해당 요청 ID와 오류 로그를 대조한다. |
 
+### Actuator 지표
+
+Actuator의 `metrics` 엔드포인트는 내부 모니터링 경로에만 노출한다. 예를 들어 로컬 검증에서는 `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,metrics`로 설정하고 `/actuator/metrics/settlement.dlq.pending`을 조회한다.
+
+| 지표 | 의미 |
+|---|---|
+| `settlement.outbox.pending` | 아웃박스 항목 수 |
+| `settlement.outbox.ready.delay` | 첫 아웃박스 항목이 처리 가능해진 뒤 지난 초 |
+| `settlement.dlq.pending` | DLQ 스트림 항목 수 |
+| `settlement.dlq.oldest.age` | 가장 오래된 DLQ 항목의 경과 초 |
+| `settlement.metrics.sample.age` | 마지막 Redis 관측 이후 경과 초 |
+
+기본 관측 주기는 5초다. 첫 관측 전에는 지표 값이 `-1`이며, Redis 오류가 나면 마지막 값을 유지한다. 적체 경보와 함께 샘플 신선도를 확인한다. 예를 들어 `sample.age`가 15초를 넘으면 큐가 비어 보이더라도 Redis 연결과 수집 상태를 먼저 점검한다.
+
 ## 복구
 
 1. PostgreSQL 네트워크, 접속 자격 증명, 읽기·쓰기 가능 여부와 디스크 상태를 확인하고 원인을 복구한다.
