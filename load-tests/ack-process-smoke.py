@@ -3,8 +3,10 @@ import json
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -64,6 +66,57 @@ def await_record(request_id):
     raise AssertionError("Settlement did not reach the durable ledger")
 
 
+def postgres(statement):
+    return subprocess.check_output(["docker", "compose", "exec", "-T", "postgres", "psql",
+        "-v", "ON_ERROR_STOP=1", "-X", "-A", "-t", "-U", "gateway", "-d", "gateway",
+        "-c", statement], text=True).strip()
+
+
+def get_json(path):
+    with request(path) as response:
+        return json.load(response)
+
+
+def assert_ledger_views(expected):
+    rows = json.loads(postgres(f"""
+        SELECT json_agg(row_to_json(entry) ORDER BY settled_at DESC, request_id DESC)
+        FROM (
+            SELECT idempotency_key AS request_id, settled_at, charged_credits, released_credits, streamed_tokens
+            FROM settlement_ledger WHERE user_id = '{ACCOUNT}'
+        ) AS entry
+    """))
+    assert {row["request_id"] for row in rows} == set(expected)
+    root = f"/v1/credits/{ACCOUNT}"
+    path = root + "/settlements?limit=1"
+    for index, row in enumerate(rows):
+        page = get_json(path)
+        assert len(page["entries"]) == 1, page
+        entry = page["entries"][0]
+        assert entry["requestId"] == row["request_id"], entry
+        recorded = entry["settlement"]
+        assert recorded == expected[row["request_id"]], entry
+        assert recorded["settledCredits"] == row["charged_credits"], entry
+        assert recorded["releasedCredits"] == row["released_credits"], entry
+        assert recorded["streamedTokens"] == row["streamed_tokens"], entry
+        cursor = page.get("nextCursor")
+        if index == len(rows) - 1:
+            assert cursor is None, page
+        else:
+            assert cursor["requestId"] == row["request_id"], cursor
+            path = root + "/settlements?" + urllib.parse.urlencode({
+                "limit": 1, "before": cursor["settledAt"], "beforeRequestId": cursor["requestId"],
+            })
+    now = datetime.now(timezone.utc)
+    usage = get_json(root + "/usage?" + urllib.parse.urlencode({
+        "from": (now - timedelta(hours=1)).isoformat(), "to": (now + timedelta(hours=1)).isoformat(),
+    }))["groups"]
+    for api_field, sql_field in (("chargedCredits", "charged_credits"),
+                                 ("releasedCredits", "released_credits"), ("streamedTokens", "streamed_tokens")):
+        assert sum(group[api_field] for group in usage) == sum(row[sql_field] for row in rows), usage
+    assert sum(group["requests"] for group in usage) == len(rows), usage
+    print("Ledger views: request lookup, paged history, and usage totals reconcile with PostgreSQL", flush=True)
+
+
 def start(log):
     app = subprocess.Popen(["java", "-jar", str(next(Path("build/libs").glob("*.jar"))),
         "--gateway.authentication.enabled=true",
@@ -111,6 +164,8 @@ def main():
             normal_id = str(uuid.uuid4())
             with event_stream(normal_id) as stream:
                 chunks = list(events(stream))
+            held = get_json(f"/v1/credits/{ACCOUNT}/settlements/{normal_id}")["settlement"]
+            assert held["state"] == "HELD" and held["heldCredits"] > 0, held
             assert [event["sequence"] for event in chunks] == [1, 2, 3]
             assert acknowledge(normal_id, chunks[0], OTHER_TOKEN) == 404
             forged = {**chunks[0], "receipt": ("B" if chunks[0]["receipt"][0] == "A" else "A") +
@@ -151,6 +206,7 @@ def main():
             assert credits["settlement"]["requests"] == 3, credits
             assert credits["balanceCredits"] == 2000 - normal["settledCredits"] - boundary_record["settledCredits"] - recovered["settledCredits"], credits
             print("HTTP SSE: disconnected stream recovered after JVM kill/restart without additional charge", flush=True)
+            assert_ledger_views({normal_id: normal, boundary_id: boundary_record, recovered_id: recovered})
         except BaseException:
             log.flush()
             log.seek(0)
