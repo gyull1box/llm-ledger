@@ -22,11 +22,18 @@ jobs:
           docker info --format '{{.ServerVersion}}'
           ./gradlew test bootJar --no-daemon
       - name: Verify that container tests ran
+        if: always()
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as xml
           suites = [xml.parse(path).getroot() for path in Path('build/test-results/test').glob('TEST-*.xml')]
+          for suite in suites:
+              for case in suite.findall('testcase'):
+                  failure = case.find('failure')
+                  if failure is not None:
+                      print(case.get('name'), failure.get('message'))
+                      print((failure.text or '')[:6500])
           container_suites = [suite for suite in suites if suite.get('name', '').endswith('GatewayContainersTest')]
           if not container_suites or any(int(suite.get('skipped', '0')) for suite in container_suites):
               raise SystemExit('Docker integration tests did not all run')
