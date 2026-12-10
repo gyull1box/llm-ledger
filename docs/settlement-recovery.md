@@ -22,6 +22,16 @@ Actuator의 `metrics` 엔드포인트는 내부 모니터링 경로에만 노출
 
 기본 관측 주기는 5초다. 첫 관측 전에는 지표 값이 `-1`이며, Redis 오류가 나면 마지막 값을 유지한다. 적체 경보와 함께 샘플 신선도를 확인한다. 예를 들어 `sample.age`가 15초를 넘으면 큐가 비어 보이더라도 Redis 연결과 수집 상태를 먼저 점검한다.
 
+### 경보 기준
+
+| 조건 | 기본 기준 | 설정 키 |
+|---|---|---|
+| `DEAD_LETTERS` | DLQ 1건 이상 | `gateway.settlement.alert.dlq-count` |
+| `OUTBOX_DELAY` | 첫 처리 가능 항목의 지연 30초 이상 | `gateway.settlement.alert.outbox-delay` |
+| `STALE_SAMPLE` | 마지막 Redis 관측 또는 기동 이후 15초 이상 관측 실패 | `gateway.settlement.alert.stale-after` |
+
+조건이 활성화되면 경고 로그를 남기고, 해소되면 정보 로그를 한 번 남긴다. Redis 관측이 실패하는 동안에는 기존 큐 경보를 유지하고, 유효한 샘플에서 해소를 확인한다. `/actuator/metrics/settlement.alert.active?tag=condition:DEAD_LETTERS`는 해당 조건의 활성 상태를 1 또는 0으로 반환한다. 알림 채널은 로그 또는 이 지표를 수집하는 모니터링 시스템에서 연결한다.
+
 ## 복구
 
 1. PostgreSQL 네트워크, 접속 자격 증명, 읽기·쓰기 가능 여부와 디스크 상태를 확인하고 원인을 복구한다.
@@ -31,7 +41,7 @@ Actuator의 `metrics` 엔드포인트는 내부 모니터링 경로에만 노출
 
 ## 격리 환경 재현
 
-Java 25와 Docker를 사용하는 검증 전용 Compose 프로젝트에서 실행한다. `--verify-outage`는 해당 프로젝트의 PostgreSQL을 중지하고 테스트가 끝날 때 다시 시작한다.
+Java 25와 Docker를 사용하는 검증 전용 Compose 프로젝트에서 실행한다. `--verify-outage`는 해당 프로젝트의 PostgreSQL을 중지·재기동하고, Redis를 일시 정지·재개해 지표 수집 경보를 확인한다.
 
 ```bash
 docker compose up -d --wait postgres redis wiremock
