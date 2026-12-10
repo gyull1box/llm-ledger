@@ -41,3 +41,10 @@ jobs:
               print(suite.get('name'), suite.get('tests'), 'tests')
           print('Total tests:', sum(int(suite.get('tests', '0')) for suite in suites))
           PY
+      - name: Exercise HTTP SSE and restart the gateway
+        run: |
+          docker compose up -d --wait postgres redis wiremock
+          python3 load-tests/ack-process-smoke.py
+      - name: Stop validation containers
+        if: always()
+        run: docker compose down --volumes

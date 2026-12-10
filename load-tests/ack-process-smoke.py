@@ -1,0 +1,164 @@
+import hashlib
+import json
+import subprocess
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+
+ACCOUNT = str(uuid.uuid4())
+OTHER = str(uuid.uuid4())
+TOKEN = "A" * 43
+OTHER_TOKEN = "B" * 43
+WAIT_SECONDS = 5
+URL = "http://127.0.0.1:8080"
+
+
+def request(path, data=None, headers=None, token=TOKEN):
+    request_headers = {"Authorization": f"Bearer {token}", **(headers or {})}
+    if data is not None:
+        request_headers["Content-Type"] = "application/json"
+    return urllib.request.urlopen(urllib.request.Request(
+        URL + path,
+        data=None if data is None else json.dumps(data).encode(),
+        headers=request_headers,
+    ), timeout=15)
+
+
+def event_stream(request_id):
+    return request("/v1/chat/completions", {
+        "model": "gateway", "messages": [{"role": "user", "content": "hello"}],
+        "max_tokens": 32, "cache": False, "stream": True,
+    }, {"Idempotency-Key": request_id, "X-User-Id": ACCOUNT, "X-Settlement-Mode": "client-ack"})
+
+
+def events(stream):
+    for line in stream:
+        if line.startswith(b"data:"):
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                return
+            yield json.loads(data)
+
+
+def acknowledge(request_id, event, token=TOKEN):
+    try:
+        with request(f"/v1/chat/completions/{request_id}/ack",
+                     {"sequence": event["sequence"], "receipt": event["receipt"]}, token=token) as result:
+            return result.status
+    except urllib.error.HTTPError as failure:
+        return failure.code
+
+
+def await_record(request_id):
+    end = time.monotonic() + 25
+    while time.monotonic() < end:
+        with request(f"/v1/credits/{ACCOUNT}/settlements/{request_id}") as response:
+            settlement = json.load(response)["settlement"]
+        if settlement["state"] == "RECORDED":
+            assert settlement["heldCredits"] == settlement["settledCredits"] + settlement["releasedCredits"]
+            return settlement
+        time.sleep(.2)
+    raise AssertionError("Settlement did not reach the durable ledger")
+
+
+def start(log):
+    app = subprocess.Popen(["java", "-jar", str(next(Path("build/libs").glob("*.jar"))),
+        "--gateway.authentication.enabled=true",
+        "--gateway.settlement.ack-projects=qa",
+        f"--gateway.settlement.ack-wait=PT{WAIT_SECONDS}S",
+        "--gateway.authentication.credentials[0].project-id=qa",
+        f"--gateway.authentication.credentials[0].user-id={ACCOUNT}",
+        f"--gateway.authentication.credentials[0].token-sha256={hashlib.sha256(TOKEN.encode()).hexdigest()}",
+        "--gateway.authentication.credentials[1].project-id=qa",
+        f"--gateway.authentication.credentials[1].user-id={OTHER}",
+        f"--gateway.authentication.credentials[1].token-sha256={hashlib.sha256(OTHER_TOKEN.encode()).hexdigest()}",
+    ], stdout=log, stderr=subprocess.STDOUT)
+    end = time.monotonic() + 35
+    try:
+        while time.monotonic() < end:
+            if app.poll() is not None:
+                raise AssertionError("Gateway failed to start")
+            try:
+                with request("/actuator/health") as result:
+                    if json.load(result)["status"] == "UP":
+                        return app
+            except (OSError, urllib.error.URLError):
+                time.sleep(.25)
+        raise AssertionError("Gateway health endpoint did not become ready")
+    except BaseException:
+        stop(app)
+        raise
+
+
+def stop(app):
+    if app is not None and app.poll() is None:
+        app.kill()
+        app.wait(timeout=10)
+
+
+def main():
+    subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
+        "-U", "gateway", "-d", "gateway", "-c",
+        f"INSERT INTO user_credits(user_id, balance_credits) VALUES ('{ACCOUNT}', 2000), ('{OTHER}', 2000)"],
+        check=True)
+    with open("build/ack-process-gateway.log", "w+") as log:
+        app = None
+        try:
+            app = start(log)
+            normal_id = str(uuid.uuid4())
+            with event_stream(normal_id) as stream:
+                chunks = list(events(stream))
+            assert [event["sequence"] for event in chunks] == [1, 2, 3]
+            assert acknowledge(normal_id, chunks[0], OTHER_TOKEN) == 404
+            forged = {**chunks[0], "receipt": ("B" if chunks[0]["receipt"][0] == "A" else "A") +
+                      chunks[0]["receipt"][1:]}
+            assert acknowledge(normal_id, forged) == 400
+            assert acknowledge(normal_id, chunks[1]) == 204
+            assert acknowledge(normal_id, chunks[0]) == 204
+            assert acknowledge(normal_id, chunks[1]) == 204
+            assert acknowledge(normal_id, chunks[-1]) == 204
+            normal = await_record(normal_id)
+            assert normal["outcome"] == "COMPLETED" and normal["settledCredits"] > 3
+            print("HTTP SSE: final, duplicate, out-of-order, forged and other-user ACK verified", flush=True)
+
+            boundary_id = str(uuid.uuid4())
+            with event_stream(boundary_id) as stream:
+                boundary = list(events(stream))[-1]
+            time.sleep(WAIT_SECONDS - .01)
+            status = acknowledge(boundary_id, boundary)
+            assert status in (204, 404), status
+            boundary_record = await_record(boundary_id)
+            assert boundary_record["outcome"] == ("COMPLETED" if status == 204 else "EXPIRED_RECLAIMED"), boundary_record
+            if status == 404:
+                assert boundary_record["settledCredits"] == 0, boundary_record
+            print("HTTP SSE: final ACK at the deadline produced one consistent ledger outcome", flush=True)
+
+            recovered_id = str(uuid.uuid4())
+            with event_stream(recovered_id) as stream:
+                first = next(events(stream))
+                assert first["choices"][0]["delta"]["content"] == "Hello"
+                assert acknowledge(recovered_id, first) == 204
+            stop(app)
+            app = start(log)
+            recovered = await_record(recovered_id)
+            assert recovered["outcome"] == "FAILED", recovered
+            assert recovered["streamedTokens"] == 1 and recovered["settledCredits"] == 3, recovered
+            with request(f"/v1/credits/{ACCOUNT}") as response:
+                credits = json.load(response)
+            assert credits["settlement"]["requests"] == 3, credits
+            assert credits["balanceCredits"] == 2000 - normal["settledCredits"] - boundary_record["settledCredits"] - recovered["settledCredits"], credits
+            print("HTTP SSE: disconnected stream recovered after JVM kill/restart without additional charge", flush=True)
+        except BaseException:
+            log.flush()
+            log.seek(0)
+            print(log.read()[-12000:])
+            raise
+        finally:
+            stop(app)
+
+
+if __name__ == "__main__":
+    main()
