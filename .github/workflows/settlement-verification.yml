@@ -1,0 +1,64 @@
+name: Settlement verification
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  COMPOSE_PROJECT_NAME: llm-ledger-ci
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Run Docker-backed Gradle tests
+        shell: bash
+        run: |
+          docker info --format '{{.ServerVersion}}'
+          for attempt in 1 2 3; do
+            if ./gradlew test bootJar --no-daemon 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -q 'Received status code 429' "$RUNNER_TEMP/gradle.log"; then
+              exit 1
+            fi
+            sleep "$((attempt * 15))"
+          done
+      - name: Verify that container tests ran
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as xml
+          suites = [xml.parse(path).getroot() for path in Path('build/test-results/test').glob('TEST-*.xml')]
+          for suite in suites:
+              for case in suite.findall('testcase'):
+                  failure = case.find('failure')
+                  if failure is not None:
+                      print(case.get('name'), failure.get('message'))
+                      print((failure.text or '')[:6500])
+          container_suites = [suite for suite in suites if suite.get('name', '').endswith('GatewayContainersTest')]
+          if not container_suites or any(int(suite.get('skipped', '0')) for suite in container_suites):
+              raise SystemExit('Docker integration tests did not all run')
+          for suite in container_suites:
+              print(suite.get('name'), suite.get('tests'), 'tests')
+          print('Total tests:', sum(int(suite.get('tests', '0')) for suite in suites))
+          PY
+      - name: Verify SSE, ledger views, and database recovery
+        run: |
+          docker compose up -d --wait postgres redis wiremock
+          python3 load-tests/ack-process-smoke.py --verify-outage
+      - name: Stop validation containers
+        if: always()
+        run: docker compose down --volumes

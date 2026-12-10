@@ -122,6 +122,8 @@ def start(log):
     app = subprocess.Popen(["java", "-jar", str(next(Path("build/libs").glob("*.jar"))),
         "--gateway.authentication.enabled=true",
         "--gateway.settlement.ack-projects=qa",
+        "--gateway.settlement.metrics-delay=PT0.2S",
+        "--management.endpoints.web.exposure.include=health,metrics",
         f"--gateway.settlement.ack-wait=PT{WAIT_SECONDS}S",
         "--gateway.authentication.credentials[0].project-id=qa",
         f"--gateway.authentication.credentials[0].user-id={ACCOUNT}",
@@ -158,6 +160,19 @@ def redis(*arguments):
         "redis-cli", "--raw", *arguments], text=True).strip()
 
 
+def await_metric(name, expected):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        metric = get_json("/actuator/metrics/" + name)
+        value = metric["measurements"][0]["value"]
+        if value == expected:
+            age = get_json("/actuator/metrics/settlement.metrics.sample.age")["measurements"][0]["value"]
+            assert 0 <= age < 5, age
+            return
+        time.sleep(.1)
+    raise AssertionError(f"{name} did not reach {expected}")
+
+
 def exercise_database_outage(expected_charge):
     request_id = str(uuid.uuid4())
     with event_stream(request_id) as stream:
@@ -171,6 +186,7 @@ def exercise_database_outage(expected_charge):
     try:
         accepted_at = time.monotonic()
         assert acknowledge(request_id, terminal) == 204
+        await_metric("settlement.outbox.pending", 1)
         deadline = accepted_at + 30
         while time.monotonic() < deadline:
             if int(redis("XLEN", "settlement:dlq")) and not redis("ZSCORE", "billing:outbox", request_id):
@@ -178,6 +194,7 @@ def exercise_database_outage(expected_charge):
             time.sleep(.25)
         else:
             raise AssertionError("Settlement did not move to the dead-letter stream")
+        await_metric("settlement.dlq.pending", 1)
         assert redis("HGET", journal, "state") == "SETTLED"
         assert int(redis("GET", balance_key)) == balance_before - expected_charge
         print(f"Database outage: DLQ isolated one finalized charge after {time.monotonic() - accepted_at:.2f}s", flush=True)
@@ -191,6 +208,8 @@ def exercise_database_outage(expected_charge):
         if time.monotonic() >= deadline:
             raise AssertionError("Recovered dead-letter record was not acknowledged")
         time.sleep(.25)
+    await_metric("settlement.dlq.pending", 0)
+    await_metric("settlement.outbox.pending", 0)
     assert not redis("ZSCORE", "billing:outbox", request_id)
     assert int(redis("GET", balance_key)) == balance_before - expected_charge
     assert postgres(f"SELECT count(*) FROM settlement_ledger WHERE idempotency_key = '{request_id}'") == "1"
