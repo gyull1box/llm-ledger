@@ -1,9 +1,12 @@
 package com.example.llmledger.adapter.out.redis;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ToDoubleFunction;
@@ -28,6 +31,8 @@ public final class SettlementQueueMetrics {
 
     private final ReactiveStringRedisTemplate redis;
     private final SettlementQueueAlerts alerts;
+    private final Map<SettlementQueueAlerts.Condition, TransitionCounters> transitionCounters =
+        new EnumMap<>(SettlementQueueAlerts.Condition.class);
     private final long startedAt = System.nanoTime();
     private final AtomicReference<Set<SettlementQueueAlerts.Condition>> activeAlerts =
         new AtomicReference<>(Set.of());
@@ -45,6 +50,8 @@ public final class SettlementQueueMetrics {
                     state -> state.get().contains(condition) ? 1 : 0)
                 .tag("condition", condition.name())
                 .description("Whether a settlement alert condition is active").register(registry);
+            transitionCounters.put(condition, new TransitionCounters(
+                transitionCounter(registry, condition, "opened"), transitionCounter(registry, condition, "resolved")));
         }
         gauge(registry, "settlement.outbox.pending", "events", "Entries in the settlement outbox",
             sample -> sample.outbox());
@@ -97,12 +104,25 @@ public final class SettlementQueueMetrics {
         activeAlerts.set(current);
         for (var condition : SettlementQueueAlerts.Condition.values()) {
             if (current.contains(condition) && !previous.contains(condition)) {
+                transitionCounters.get(condition).opened().increment();
                 LOG.warn("Settlement alert opened: condition={}", condition);
             } else if (previous.contains(condition) && !current.contains(condition)) {
+                transitionCounters.get(condition).resolved().increment();
                 LOG.info("Settlement alert resolved: condition={}", condition);
             }
         }
     }
+
+    private static Counter transitionCounter(MeterRegistry registry, SettlementQueueAlerts.Condition condition,
+                                             String transition) {
+        return Counter.builder("settlement.alert.transitions")
+            .description("Settlement alert state transitions since process start")
+            .tag("condition", condition.name())
+            .tag("transition", transition)
+            .register(registry);
+    }
+
+    private record TransitionCounters(Counter opened, Counter resolved) {}
 
     private void gauge(MeterRegistry registry, String name, String unit, String description,
                        ToDoubleFunction<Sample> value) {

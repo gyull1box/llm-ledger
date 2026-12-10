@@ -161,10 +161,10 @@ def redis(*arguments):
         "redis-cli", "--raw", *arguments], text=True).strip()
 
 
-def await_metric(name, expected, tag=None, require_fresh=True):
+def await_metric(name, expected, *tags, require_fresh=True):
+    query = "?" + urllib.parse.urlencode([("tag", value) for value in tags]) if tags else ""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        query = "" if tag is None else "?" + urllib.parse.urlencode({"tag": tag})
         metric = get_json("/actuator/metrics/" + name + query)
         value = metric["measurements"][0]["value"]
         if value == expected:
@@ -254,7 +254,9 @@ def exercise_sample_alert():
             for condition in ("DEAD_LETTERS", "STALE_SAMPLE"):
                 assert log.count(f"Settlement alert opened: condition={condition}") == 1, condition
                 assert log.count(f"Settlement alert resolved: condition={condition}") == 1, condition
-            print("Settlement alerts: DLQ and stale Redis sample each opened and resolved exactly once", flush=True)
+                for transition in ("opened", "resolved"):
+                    await_metric("settlement.alert.transitions", 1, f"condition:{condition}", f"transition:{transition}")
+            print("Settlement alerts: logs and counters show one open and one resolution per condition", flush=True)
             return
         time.sleep(.1)
     raise AssertionError("Settlement alert transitions were not recorded")
