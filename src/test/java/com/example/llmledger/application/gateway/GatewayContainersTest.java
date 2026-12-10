@@ -1,9 +1,11 @@
 package com.example.llmledger.application.gateway;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.example.llmledger.adapter.out.postgres.PgPromptHistory;
+import com.example.llmledger.adapter.out.redis.BalanceReconciliation;
 import com.example.llmledger.adapter.out.redis.RedisPromptQuotes;
 import com.example.llmledger.application.port.ResponseCache;
 import com.example.llmledger.domain.preflight.FeedbackType;
@@ -171,6 +173,59 @@ class GatewayContainersTest {
             assertEquals(1000L, result.getT2());
         }).expectComplete().verify(LIMIT);
     }
+    @Test
+    void auditsWithoutRepairAndDefersRepairDuringHoldAndOutbox() {
+        UUID user = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var redis = new ReactiveStringRedisTemplate(redisFactory);
+        var hold = new Hold(id, user, HASH, 200);
+        var audit = new BalanceReconciliation(redis, sql, false);
+        var repair = new BalanceReconciliation(redis, sql, true);
+        var pricing = new Pricing(Pricing.Source.PRIMARY, "test", "test", 1);
+
+        var exercise = seed(user, 1000)
+            .then(audit.reconcile(user)).doOnNext(result -> {
+                assertEquals("OBSERVED", result.status());
+                assertNull(result.observedCredits());
+            })
+            .then(reservations.reserve(hold))
+            .then(repair.reconcile(user)).doOnNext(result -> {
+                assertEquals("SKIPPED", result.status());
+                assertEquals(800L, result.observedCredits());
+            })
+            .then(reservations.settle(new Settlement(hold, new Settlement.Outcome.Completed(), 100, 100, pricing)))
+            .then(repair.reconcile(user)).doOnNext(result -> {
+                assertEquals("SKIPPED", result.status());
+                assertEquals(900L, result.observedCredits());
+            })
+            .then(relay.flush()).then(audit.reconcile(user));
+
+        StepVerifier.create(exercise).assertNext(result -> {
+            assertEquals("MATCHED", result.status());
+            assertEquals(900L, result.expectedCredits());
+        }).expectComplete().verify(LIMIT);
+    }
+
+    @Test
+    void reclaimsAnExpiredHoldWithoutUsageOnlyOnce() {
+        UUID user = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        var redis = new ReactiveStringRedisTemplate(redisFactory);
+        var exercise = seed(user, 1000)
+            .then(reservations.reserve(new Hold(id, user, HASH, 200)))
+            .then(redis.delete("hold:" + id))
+            .then(redis.opsForZSet().add("hold:expirations", id.toString(), 0))
+            .then(relay.flush()).then(relay.flush())
+            .then(ledger(id).zipWith(reservations.balance(user)));
+
+        StepVerifier.create(exercise).assertNext(result -> {
+            assertEquals("EXPIRED_RECLAIMED", result.getT1().get("status"));
+            assertEquals(0L, result.getT1().get("charged_credits"));
+            assertEquals(200L, result.getT1().get("released_credits"));
+            assertEquals(1000L, result.getT2());
+        }).expectComplete().verify(LIMIT);
+    }
+
     @Test
     void usesFallbackForHalfOfRequestsAndRecordsItsRate() {
         UUID user = UUID.randomUUID();

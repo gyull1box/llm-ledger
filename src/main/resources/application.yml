@@ -40,6 +40,9 @@ spring:
           model: ${OLLAMA_CHAT_MODEL:qwen2.5:0.5b}
 
 gateway:
+  reconciliation:
+    admin-token-sha256: ${GATEWAY_RECONCILIATION_ADMIN_TOKEN_SHA256:}
+    repair-enabled: ${GATEWAY_RECONCILIATION_REPAIR_ENABLED:false}
   providers:
     openai-live: ${GATEWAY_OPENAI_LIVE:false}
     openai-api-key: ${GATEWAY_OPENAI_API_KEY:}

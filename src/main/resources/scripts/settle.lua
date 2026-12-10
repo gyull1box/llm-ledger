@@ -1,4 +1,4 @@
--- KEYS: balance, request journal, outbox, hold lease, deadlines.
+-- KEYS: balance, request journal, outbox, hold lease, deadlines, legacy deadlines, balance revision.
 -- ARGV: request UUID, charged credits, tokens, outcome, source, policy, model, rate, expiry recovery.
 -- Optional model charge: requested model, executed model, provider, three prices, saved credits.
 local state = redis.call('HGET', KEYS[2], 'state')
@@ -16,7 +16,10 @@ local settlement = ARGV
 if ARGV[9] == 'true' then
     local checkpoint = redis.call('HGET', KEYS[2], 'checkpoint')
     if checkpoint then
-        settlement = cjson.decode(checkpoint)
+        local partial = cjson.decode(checkpoint)
+        if tonumber(partial[2]) > 0 or tonumber(partial[3]) > 0 then
+            settlement = partial
+        end
     end
 end
 local reserved = tonumber(redis.call('HGET', KEYS[2], 'reserved'))
@@ -27,6 +30,7 @@ end
 
 local time = redis.call('TIME')
 local readyAt = time[1] * 1000 + math.floor(time[2] / 1000)
+redis.call('INCR', KEYS[7])
 redis.call('INCRBY', KEYS[1], string.format('%.0f', reserved - charged))
 redis.call('HSET', KEYS[2], 'state', 'SETTLED', 'charged', settlement[2], 'tokens', settlement[3],
     'outcome', settlement[4], 'source', settlement[5], 'policy', settlement[6], 'model', settlement[7], 'rate', settlement[8])
@@ -43,4 +47,5 @@ if quote then
     redis.call('DEL', 'quote:' .. quote, 'quote:claim:' .. quote)
 end
 redis.call('ZREM', KEYS[5], settlement[1])
+redis.call('ZREM', KEYS[6], settlement[1])
 return 1

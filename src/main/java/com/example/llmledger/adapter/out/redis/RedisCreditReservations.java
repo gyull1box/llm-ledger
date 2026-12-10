@@ -39,8 +39,10 @@ public final class RedisCreditReservations implements CreditReservations {
     private static final Logger LOG = LoggerFactory.getLogger(RedisCreditReservations.class);
     private static final int BATCH_SIZE = 64;
     private static final String PREFIX = "billing:";
-    private static final String OUTBOX = PREFIX + "outbox";
-    private static final String DEADLINES = PREFIX + "deadlines";
+    static final String OUTBOX = PREFIX + "outbox";
+    static final String DEADLINES = "hold:expirations";
+    static final String LEGACY_DEADLINES = PREFIX + "deadlines";
+    static final String REVISION = PREFIX + "balance-revision";
     private static final RedisScript<Long> RESERVE =
         RedisScript.of(new ClassPathResource("scripts/reserve.lua"), Long.class);
     private static final RedisScript<Long> SETTLE =
@@ -94,7 +96,7 @@ public final class RedisCreditReservations implements CreditReservations {
                     hold.requestId().toString(), optimization.status(),
                     Integer.toString(optimization.originalEstimatedTokens()), Integer.toString(optimization.savedTokens())));
                 var keys = new ArrayList<>(List.of(balanceKey(hold.userId()), requestKey(hold.requestId()),
-                    leaseKey(hold.requestId()), DEADLINES));
+                    leaseKey(hold.requestId()), DEADLINES, REVISION));
                 if (hold.quoteId() != null) {
                     arguments.add(hold.quoteId().toString());
                     keys.add("quote:" + hold.quoteId());
@@ -137,7 +139,7 @@ public final class RedisCreditReservations implements CreditReservations {
     private Mono<Void> settle(Settlement settlement, boolean expired) {
         var hold = settlement.hold();
         return execute(SETTLE, List.of(balanceKey(hold.userId()), requestKey(hold.requestId()),
-                OUTBOX, leaseKey(hold.requestId()), DEADLINES), arguments(settlement, expired))
+                OUTBOX, leaseKey(hold.requestId()), DEADLINES, LEGACY_DEADLINES, REVISION), arguments(settlement, expired))
             .<Void>handle((result, sink) -> {
                 if (result < 0) {
                     sink.error(new IllegalStateException("Redis settlement rejected: " + result));
@@ -167,12 +169,16 @@ public final class RedisCreditReservations implements CreditReservations {
     }
 
     public Mono<Void> recoverExpired() {
-        return due(DEADLINES).concatMap(id -> fields(id).flatMap(fields -> {
+        return recoverExpired(LEGACY_DEADLINES).then(recoverExpired(DEADLINES));
+    }
+
+    private Mono<Void> recoverExpired(String index) {
+        return due(index).concatMap(id -> fields(id).flatMap(fields -> {
             if (!"HELD".equals(fields.get("state"))) {
-                return redis.opsForZSet().remove(DEADLINES, id.toString()).then();
+                return redis.opsForZSet().remove(index, id.toString()).then();
             }
             var pricing = new Pricing(Pricing.Source.PRIMARY, "phase3-v1", "expired-hold", 1);
-            return settle(new Settlement(hold(id, fields), new Outcome.Failed(), 0, 0, pricing), true);
+            return settle(new Settlement(hold(id, fields), new Outcome.ExpiredReclaimed(), 0, 0, pricing), true);
         })).then();
     }
 
@@ -276,7 +282,7 @@ public final class RedisCreditReservations implements CreditReservations {
             fields.containsKey("quote_id") ? UUID.fromString(fields.get("quote_id")) : null);
     }
 
-    private static String balanceKey(UUID userId) {
+    static String balanceKey(UUID userId) {
         return "user:credit:" + userId;
     }
 
