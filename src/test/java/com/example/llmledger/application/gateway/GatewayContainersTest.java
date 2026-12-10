@@ -41,6 +41,7 @@ import com.example.llmledger.domain.preflight.RoutingOption.Id;
 import com.example.llmledger.domain.preflight.TaskComplexity;
 import io.r2dbc.spi.ConnectionFactories;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -392,6 +393,46 @@ class GatewayContainersTest {
                         });
                 }));
         StepVerifier.create(exercise).expectNextCount(1).expectComplete().verify(LIMIT);
+    }
+
+    @Test
+    void aggregatesOwnedUsageByModelAndSourceWithinHalfOpenPeriod() {
+        UUID user = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        UUID included = UUID.randomUUID();
+        UUID cached = UUID.randomUUID();
+        UUID excluded = UUID.randomUUID();
+        var ledger = new SettlementLedger(sql);
+        var controller = new CreditController(reservations, ledger);
+        var from = OffsetDateTime.parse("2026-12-01T00:00:00Z");
+        var to = from.plusDays(1);
+        var primary = new Pricing(Pricing.Source.PRIMARY, "test", "fixture", 1);
+        var cache = new Pricing(Pricing.Source.CACHE, "test", "fixture", 1);
+        var rows = java.util.List.of(
+            new Settlement(new Hold(included, user, HASH, 100), new Settlement.Outcome.Completed(), 25, 25, primary),
+            new Settlement(new Hold(cached, user, HASH, 100), new Settlement.Outcome.Completed(), 10, 10, cache),
+            new Settlement(new Hold(excluded, user, HASH, 100), new Settlement.Outcome.Completed(), 50, 50, primary),
+            new Settlement(new Hold(UUID.randomUUID(), other, HASH, 100), new Settlement.Outcome.Completed(), 75, 75, primary));
+        var exercise = seed(user, 1000).then(seed(other, 1000)).then(ledger.recordBatch(rows))
+            .then(sql.sql("""
+                UPDATE settlement_ledger SET settled_at = CASE WHEN idempotency_key = :excluded THEN :to ELSE :from END
+                WHERE user_id IN (:user, :other)
+                """).bind("excluded", excluded).bind("to", to).bind("from", from)
+                .bind("user", user).bind("other", other).fetch().rowsUpdated())
+            .then(controller.usage(user, from, to));
+
+        StepVerifier.create(exercise).assertNext(summary -> {
+            assertEquals(2, summary.groups().size());
+            var direct = summary.groups().getFirst();
+            assertEquals("fixture", direct.executedModel());
+            assertEquals("PRIMARY", direct.billingSource());
+            assertEquals(1, direct.requests());
+            assertEquals(25L, direct.streamedTokens().longValueExact());
+            assertEquals(25L, direct.chargedCredits().longValueExact());
+            assertEquals(75L, direct.releasedCredits().longValueExact());
+            assertEquals("CACHE", summary.groups().getLast().billingSource());
+            assertEquals(10L, summary.groups().getLast().chargedCredits().longValueExact());
+        }).expectComplete().verify(LIMIT);
     }
 
     @Test

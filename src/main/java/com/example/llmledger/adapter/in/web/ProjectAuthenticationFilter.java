@@ -35,10 +35,11 @@ class ProjectAuthenticationFilter implements WebFilter {
     private static final String USER_HEADER = "X-User-Id";
     private static final PathPattern CREDITS =
         PathPatternParser.defaultInstance.parse("/v1/credits/{userId}");
-    private static final PathPattern SETTLEMENT_HISTORY =
-        PathPatternParser.defaultInstance.parse("/v1/credits/{userId}/settlements");
-    private static final PathPattern SETTLEMENT =
-        PathPatternParser.defaultInstance.parse("/v1/credits/{userId}/settlements/{requestId}");
+    private static final List<PathPattern> ACCOUNT_SUBROUTES = List.of(
+        "/v1/credits/{userId}/settlements",
+        "/v1/credits/{userId}/settlements/{requestId}",
+        "/v1/credits/{userId}/usage"
+    ).stream().map(PathPatternParser.defaultInstance::parse).toList();
     private static final List<PathPattern> CHAT = List.of("/v1/chat/analyze", "/v1/chat/completions",
         "/api/v1/chat/stream").stream().map(PathPatternParser.defaultInstance::parse).toList();
 
@@ -71,10 +72,8 @@ class ProjectAuthenticationFilter implements WebFilter {
         PathContainer path = exchange.getRequest().getPath().pathWithinApplication();
         var credit = CREDITS.matchAndExtract(path);
         if (credit == null) {
-            credit = SETTLEMENT.matchAndExtract(path);
-        }
-        if (credit == null) {
-            credit = SETTLEMENT_HISTORY.matchAndExtract(path);
+            credit = ACCOUNT_SUBROUTES.stream().map(pattern -> pattern.matchAndExtract(path))
+                .filter(java.util.Objects::nonNull).findFirst().orElse(null);
         }
         boolean ack = ACK.matches(path);
         if (!ack && credit == null && CHAT.stream().noneMatch(pattern -> pattern.matches(path))) {

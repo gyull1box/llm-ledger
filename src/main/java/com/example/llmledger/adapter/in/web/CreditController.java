@@ -3,6 +3,7 @@ package com.example.llmledger.adapter.in.web;
 import com.example.llmledger.adapter.out.postgres.SettlementLedger;
 import com.example.llmledger.adapter.out.redis.RedisCreditReservations;
 import com.example.llmledger.domain.settlement.SettlementView;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -63,6 +64,23 @@ public final class CreditController {
             return new SettlementHistory(entries.subList(0, limit),
                 new SettlementLedger.Cursor(last.settledAt(), last.requestId()));
         });
+    }
+
+    @GetMapping("/v1/credits/{userId}/usage")
+    public Mono<UsageSummary> usage(@PathVariable UUID userId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime to) {
+        var duration = Duration.between(from, to);
+        if (duration.isNegative() || duration.isZero() || duration.compareTo(Duration.ofDays(31)) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a positive period of at most 31 days");
+        }
+        return ledger.usage(userId, from, to).collectList().map(groups -> new UsageSummary(from, to, groups));
+    }
+
+    public record UsageSummary(OffsetDateTime from, OffsetDateTime to, List<SettlementLedger.Usage> groups) {
+        public UsageSummary {
+            groups = List.copyOf(groups);
+        }
     }
 
     public record SettlementHistory(List<SettlementLedger.Entry> entries, SettlementLedger.Cursor nextCursor) {

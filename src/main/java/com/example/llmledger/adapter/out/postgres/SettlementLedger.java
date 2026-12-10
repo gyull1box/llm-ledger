@@ -3,6 +3,7 @@ package com.example.llmledger.adapter.out.postgres;
 import com.example.llmledger.domain.settlement.Settlement;
 import com.example.llmledger.domain.settlement.SettlementView;
 import io.r2dbc.spi.Row;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -132,6 +133,26 @@ public final class SettlementLedger {
     public record Cursor(OffsetDateTime settledAt, UUID requestId) {}
 
     public record Entry(UUID requestId, OffsetDateTime settledAt, SettlementView.Recorded settlement) {}
+
+    public Flux<Usage> usage(UUID userId, OffsetDateTime from, OffsetDateTime to) {
+        return database.sql("""
+            SELECT provider, COALESCE(executed_model, model_id) AS model, billing_source,
+                   count(*) AS requests, sum(streamed_tokens) AS streamed_tokens,
+                   sum(charged_credits) AS charged_credits, sum(released_credits) AS released_credits
+            FROM settlement_ledger
+            WHERE user_id = :userId AND settled_at >= :from AND settled_at < :to
+            GROUP BY provider, COALESCE(executed_model, model_id), billing_source
+            ORDER BY charged_credits DESC, provider, model, billing_source
+            """)
+            .bind("userId", userId).bind("from", from).bind("to", to)
+            .map((row, metadata) -> new Usage(row.get("provider", String.class), row.get("model", String.class),
+                row.get("billing_source", String.class), row.get("requests", Long.class),
+                row.get("streamed_tokens", BigDecimal.class), row.get("charged_credits", BigDecimal.class),
+                row.get("released_credits", BigDecimal.class))).all();
+    }
+
+    public record Usage(String provider, String executedModel, String billingSource, long requests,
+                        BigDecimal streamedTokens, BigDecimal chargedCredits, BigDecimal releasedCredits) {}
 
     public Mono<Summary> summary(UUID userId) {
         return database.sql("""

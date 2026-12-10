@@ -30,6 +30,7 @@ class ProjectAuthenticationFilterTest {
         })
         .POST("/api/v1/chat/stream", request -> ServerResponse.ok().build())
         .GET("/v1/credits/{userId}", request -> ServerResponse.ok().build())
+        .GET("/v1/credits/{userId}/usage", request -> ServerResponse.ok().build())
         .GET("/v1/credits/{userId}/settlements", request -> ServerResponse.ok().build())
         .GET("/v1/credits/{userId}/settlements/{requestId}", request -> ServerResponse.ok().build())
         .GET("/actuator/health", request -> ServerResponse.ok().build())
@@ -73,9 +74,9 @@ class ProjectAuthenticationFilterTest {
     }
 
     @Test
-    void protectsRequestSettlementLookupWithAccountOwnership() {
+    void protectsSettlementAndUsageRoutesWithAccountOwnership() {
         String history = "/v1/credits/" + USER + "/settlements";
-        for (String path : List.of(history, history + "/" + UUID.randomUUID())) {
+        for (String path : List.of(history, history + "/" + UUID.randomUUID(), "/v1/credits/" + USER + "/usage")) {
             client.get().uri(path).exchange().expectStatus().isUnauthorized();
             client.get().uri(path).headers(headers -> headers.setBearerAuth(OTHER_TOKEN))
                 .exchange().expectStatus().isForbidden();
