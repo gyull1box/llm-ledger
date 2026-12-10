@@ -170,7 +170,21 @@ def await_metric(name, expected):
             assert 0 <= age < 5, age
             return
         time.sleep(.1)
-    raise AssertionError(f"{name} did not reach {expected}")
+    raise AssertionError(f"{name} did not reach {expected}; last value was {value}")
+
+
+def exercise_outbox_metrics():
+    marker = str(uuid.uuid4())
+    future = int(time.time() * 1000) + 60_000
+    redis("ZADD", "billing:outbox", str(future), marker)
+    try:
+        await_metric("settlement.outbox.pending", 1)
+        ready = get_json("/actuator/metrics/settlement.outbox.ready.delay")["measurements"][0]["value"]
+        assert ready == 0, ready
+    finally:
+        redis("ZREM", "billing:outbox", marker)
+    await_metric("settlement.outbox.pending", 0)
+    print("Queue metrics: outbox depth reflected a deferred entry and drained to zero", flush=True)
 
 
 def exercise_database_outage(expected_charge):
@@ -186,7 +200,6 @@ def exercise_database_outage(expected_charge):
     try:
         accepted_at = time.monotonic()
         assert acknowledge(request_id, terminal) == 204
-        await_metric("settlement.outbox.pending", 1)
         deadline = accepted_at + 30
         while time.monotonic() < deadline:
             if int(redis("XLEN", "settlement:dlq")) and not redis("ZSCORE", "billing:outbox", request_id):
@@ -281,6 +294,7 @@ def main():
             print("HTTP SSE: disconnected stream recovered after JVM kill/restart without additional charge", flush=True)
             expected = {normal_id: normal, boundary_id: boundary_record, recovered_id: recovered}
             if options.verify_outage:
+                exercise_outbox_metrics()
                 outage_id, outage = exercise_database_outage(normal["settledCredits"])
                 expected[outage_id] = outage
             assert_ledger_views(expected)
