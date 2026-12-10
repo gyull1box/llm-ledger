@@ -1,0 +1,36 @@
+name: SSE ACK validation
+on:
+  push:
+    branches:
+      - validation/ack-01ef6d7
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Run Docker-backed Gradle tests
+        run: |
+          docker info --format '{{.ServerVersion}}'
+          ./gradlew test bootJar --no-daemon
+      - name: Verify that container tests ran
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as xml
+          suites = [xml.parse(path).getroot() for path in Path('build/test-results/test').glob('TEST-*.xml')]
+          container_suites = [suite for suite in suites if suite.get('name', '').endswith('GatewayContainersTest')]
+          if not container_suites or any(int(suite.get('skipped', '0')) for suite in container_suites):
+              raise SystemExit('Docker integration tests did not all run')
+          for suite in container_suites:
+              print(suite.get('name'), suite.get('tests'), 'tests')
+          print('Total tests:', sum(int(suite.get('tests', '0')) for suite in suites))
+          PY
