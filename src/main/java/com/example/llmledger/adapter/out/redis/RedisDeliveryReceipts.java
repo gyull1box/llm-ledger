@@ -4,6 +4,7 @@ import com.example.llmledger.domain.settlement.Settlement;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
@@ -43,9 +44,9 @@ public final class RedisDeliveryReceipts {
             byte[] secret = new byte[32];
             random.nextBytes(secret);
             var hold = snapshot.hold();
-            return execute(hold.requestId(), List.of("issue", hold.userId().toString(), hold.requestId().toString(), digest(secret),
+            return execute(hold.requestId(), hold.userId(), "issue", digest(secret),
                     Integer.toString(MAX_UNCONFIRMED), Boolean.toString(terminal),
-                    json.writeValueAsString(RedisCreditReservations.arguments(snapshot, false)), Long.toString(waitMillis)))
+                    json.writeValueAsString(RedisCreditReservations.arguments(snapshot, false)), Long.toString(waitMillis))
                 .map(result -> switch (result.intValue()) {
                     case -1 -> new Issue.Inactive();
                     case 0 -> new Issue.WindowFull();
@@ -63,7 +64,7 @@ public final class RedisDeliveryReceipts {
         if (!Base64.getUrlEncoder().withoutPadding().encodeToString(secret).equals(receipt)) {
             return Mono.just(Acknowledgement.INVALID);
         }
-        return execute(requestId, List.of("ack", owner.toString(), digest(secret), Long.toString(sequence)))
+        return execute(requestId, owner, "ack", Long.toString(sequence), digest(secret))
             .map(result -> switch (result.intValue()) {
                 case -2 -> Acknowledgement.INVALID;
                 case -1 -> Acknowledgement.INACTIVE;
@@ -75,11 +76,12 @@ public final class RedisDeliveryReceipts {
     }
 
     public Mono<Void> close(UUID requestId, UUID owner) {
-        return execute(requestId, List.of("close", owner.toString(), requestId.toString(),
-            Long.toString(waitMillis))).then();
+        return execute(requestId, owner, "close", Long.toString(waitMillis)).then();
     }
 
-    private Mono<Long> execute(UUID id, List<String> arguments) {
+    private Mono<Long> execute(UUID id, UUID owner, String operation, String... details) {
+        var arguments = new ArrayList<>(List.of(operation, owner.toString(), id.toString()));
+        arguments.addAll(List.of(details));
         return redis.execute(RECEIPTS, List.of(RedisCreditReservations.requestKey(id),
             "hold:" + id, "billing:receipts:" + id, RedisCreditReservations.DEADLINES), arguments).single();
     }
