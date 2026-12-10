@@ -55,11 +55,19 @@ def acknowledge(request_id, event, token=TOKEN):
         return failure.code
 
 
-def await_record(request_id):
-    end = time.monotonic() + 25
+def await_record(request_id, reconnect_grace=0):
+    started = time.monotonic()
+    end = started + 25
     while time.monotonic() < end:
-        with request(f"/v1/credits/{ACCOUNT}/settlements/{request_id}") as response:
-            settlement = json.load(response)["settlement"]
+        try:
+            with request(f"/v1/credits/{ACCOUNT}/settlements/{request_id}") as response:
+                settlement = json.load(response)["settlement"]
+        except urllib.error.HTTPError as error:
+            if error.code != 500 or time.monotonic() >= started + reconnect_grace:
+                raise
+            error.close()
+            time.sleep(.2)
+            continue
         if settlement["state"] == "RECORDED":
             assert settlement["heldCredits"] == settlement["settledCredits"] + settlement["releasedCredits"]
             return settlement
@@ -218,7 +226,7 @@ def exercise_database_outage(expected_charge):
     finally:
         subprocess.run(["docker", "compose", "up", "-d", "--wait", "postgres"], check=True)
     restored_at = time.monotonic()
-    recorded = await_record(request_id)
+    recorded = await_record(request_id, reconnect_grace=5)
     assert recorded["outcome"] == "COMPLETED" and recorded["settledCredits"] == expected_charge, recorded
     deadline = time.monotonic() + 10
     while int(redis("XLEN", "settlement:dlq")):
