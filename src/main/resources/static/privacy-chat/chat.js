@@ -19,7 +19,7 @@ function updateControls() {
   }
   byId("send").disabled = draftLocked;
   byId("document-preview").disabled = draftLocked;
-  for (const id of ["approve", "edit", "cancel", "use-document", "discard-document"]) {
+  for (const id of ["approve", "edit-masked", "edit", "cancel", "use-document", "discard-document"]) {
     byId(id).disabled = busy;
   }
 }
@@ -111,6 +111,10 @@ form.addEventListener("submit", (event) => {
     status.textContent = "모델과 메시지를 입력하세요.";
     return;
   }
+  if (prompt.length > byId("prompt").maxLength) {
+    status.textContent = "메시지를 8,192자 이하로 줄여 주세요.";
+    return;
+  }
   answer.hidden = true;
   answer.textContent = "";
   void execute({
@@ -131,14 +135,17 @@ byId("approve").addEventListener("click", () => {
   if (!busy && pending) void execute(pending.request, pending.approvalId);
 });
 
-function returnToDraft(message) {
+function returnToDraft(message, replacement) {
   if (busy || !pending) return;
+  if (replacement !== undefined) byId("prompt").value = replacement;
   clearReview();
   updateControls();
   status.textContent = message;
   byId("prompt").focus();
 }
 
+byId("edit-masked").addEventListener("click", () =>
+  returnToDraft("가명본을 편집창에 넣었습니다. 필요한 정보만 추가한 뒤 다시 보내세요.", preview.textContent));
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
 byId("cancel").addEventListener("click", () => returnToDraft("모델 호출을 취소했습니다."));
 

@@ -276,6 +276,7 @@ def exercise_privacy_browser():
     path = f"/v1/credits/{ACCOUNT}"
     before = get_json(path)["balanceCredits"]
     prompt = "고객명: 홍길동, 결제액 125,000원을 요약해 줘."
+    masked_prompt = "고객명: <NAME_1>, 결제액 125,000원을 요약해 줘."
 
     def is_completion(response):
         return response.url == URL + "/v1/chat/completions"
@@ -295,6 +296,15 @@ def exercise_privacy_browser():
         page.get_by_role("button", name="취소", exact=True).click()
         expect(page.locator("#review")).to_be_hidden()
         assert get_json(path)["balanceCredits"] == before
+
+        with page.expect_response(is_completion) as review_response:
+            page.get_by_role("button", name="요청 보내기").click()
+        assert review_response.value.status == 428
+        page.get_by_role("button", name="가명본 편집", exact=True).click()
+        expect(page.get_by_label("메시지", exact=True)).to_have_value(masked_prompt)
+        expect(page.locator("#review")).to_be_hidden()
+        assert get_json(path)["balanceCredits"] == before
+        page.get_by_label("메시지", exact=True).fill(prompt)
 
         with page.expect_response(is_completion) as review_response:
             page.get_by_role("button", name="요청 보내기").click()

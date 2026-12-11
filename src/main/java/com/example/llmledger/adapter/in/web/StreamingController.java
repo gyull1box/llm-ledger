@@ -170,6 +170,7 @@ public final class StreamingController {
                 "민감정보를 아래와 같이 가명으로 바꿔 처리할까요?",
                 error.review, List.of(
                     new PrivacyOption("APPROVE_MASKED", "가명 처리 후 실행"),
+                    new PrivacyOption("EDIT_MASKED", "가명본 편집"),
                     new PrivacyOption("EDIT", "작업에 필요한 정보만 남겨 수정"),
                     new PrivacyOption("CANCEL", "실행 취소"))));
     }
