@@ -185,13 +185,13 @@ def await_metric(name, expected, *tags, require_fresh=True):
 
 
 def exercise_outbox_metrics():
+    await_metric("settlement.outbox.pending", 0)
     marker = str(uuid.uuid4())
     future = int(time.time() * 1000) + 60_000
     redis("ZADD", "billing:outbox", str(future), marker)
     try:
         await_metric("settlement.outbox.pending", 1)
-        ready = get_json("/actuator/metrics/settlement.outbox.ready.delay")["measurements"][0]["value"]
-        assert ready == 0, ready
+        await_metric("settlement.outbox.ready.delay", 0)
     finally:
         redis("ZREM", "billing:outbox", marker)
     await_metric("settlement.outbox.pending", 0)
