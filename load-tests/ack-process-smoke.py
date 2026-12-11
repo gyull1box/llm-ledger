@@ -16,6 +16,7 @@ OTHER = str(uuid.uuid4())
 TOKEN = "A" * 43
 OTHER_TOKEN = "B" * 43
 WAIT_SECONDS = 5
+STARTING_CREDITS = 10_000
 URL = "http://127.0.0.1:8080"
 
 
@@ -270,14 +271,63 @@ def exercise_sample_alert():
     raise AssertionError("Settlement alert transitions were not recorded")
 
 
+def exercise_privacy_browser():
+    from playwright.sync_api import expect, sync_playwright
+
+    path = f"/v1/credits/{ACCOUNT}"
+    before = get_json(path)["balanceCredits"]
+    prompt = "고객명: 홍길동, 결제액 125,000원을 요약해 줘."
+
+    def is_completion(response):
+        return response.url == URL + "/v1/chat/completions"
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        page.goto(URL + "/privacy-chat/index.html")
+        page.locator("#user").fill(ACCOUNT)
+        page.locator("#token").fill(TOKEN)
+        page.get_by_label("메시지", exact=True).fill(prompt)
+
+        with page.expect_response(is_completion) as review_response:
+            page.get_by_role("button", name="요청 보내기").click()
+        assert review_response.value.status == 428
+        expect(page.locator("#preview")).to_contain_text("고객명: <NAME_1>, 결제액 125,000원")
+        page.get_by_role("button", name="취소", exact=True).click()
+        expect(page.locator("#review")).to_be_hidden()
+        assert get_json(path)["balanceCredits"] == before
+
+        with page.expect_response(is_completion) as review_response:
+            page.get_by_role("button", name="요청 보내기").click()
+        assert review_response.value.status == 428
+        request_id = review_response.value.request.headers["idempotency-key"]
+        with page.expect_response(is_completion) as execution:
+            page.get_by_role("button", name="가명 처리 후 실행").click()
+        assert execution.value.status == 200
+        assert execution.value.request.headers["idempotency-key"] == request_id
+        expect(page.locator("#answer")).to_have_text("Hello from primary-mock")
+        browser.close()
+
+    record = await_record(request_id)
+    charge = record["settledCredits"]
+    assert record["outcome"] == "COMPLETED" and charge > 0, record
+    assert get_json(path)["balanceCredits"] == before - charge
+    assert int(postgres(f"SELECT balance_credits FROM user_credits WHERE user_id = '{ACCOUNT}'")) == before - charge
+    assert postgres(f"SELECT count(*) FROM settlement_ledger WHERE idempotency_key = '{request_id}'") == "1"
+    print(f"Chromium privacy chat: balance {before} -> {before - charge}, one ledger row, charged {charge}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--verify-outage", action="store_true",
                         help="Interrupt PostgreSQL and Redis in the isolated test Compose project.")
+    parser.add_argument("--verify-privacy-browser", action="store_true",
+                        help="Verify privacy approval and the resulting charge through Chromium.")
     options = parser.parse_args()
     subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
         "-U", "gateway", "-d", "gateway", "-c",
-        f"INSERT INTO user_credits(user_id, balance_credits) VALUES ('{ACCOUNT}', 2000), ('{OTHER}', 2000)"],
+        f"INSERT INTO user_credits(user_id, balance_credits) VALUES "
+        f"('{ACCOUNT}', {STARTING_CREDITS}), ('{OTHER}', {STARTING_CREDITS})"],
         check=True)
     with open("build/ack-process-gateway.log", "w+") as log:
         app = None
@@ -326,7 +376,7 @@ def main():
             with request(f"/v1/credits/{ACCOUNT}") as response:
                 credits = json.load(response)
             assert credits["settlement"]["requests"] == 3, credits
-            assert credits["balanceCredits"] == 2000 - normal["settledCredits"] - boundary_record["settledCredits"] - recovered["settledCredits"], credits
+            assert credits["balanceCredits"] == STARTING_CREDITS - normal["settledCredits"] - boundary_record["settledCredits"] - recovered["settledCredits"], credits
             print("HTTP SSE: disconnected stream recovered after JVM kill/restart without additional charge", flush=True)
             expected = {normal_id: normal, boundary_id: boundary_record, recovered_id: recovered}
             if options.verify_outage:
@@ -336,6 +386,8 @@ def main():
             assert_ledger_views(expected)
             if options.verify_outage:
                 exercise_sample_alert()
+            if options.verify_privacy_browser:
+                exercise_privacy_browser()
         except BaseException:
             log.flush()
             log.seek(0)
