@@ -9,14 +9,17 @@ const preview = byId("preview");
 const suggestions = byId("suggestions");
 const answer = byId("answer");
 let pending = null;
+let pendingDocument = null;
 let busy = false;
 
 function updateControls() {
+  const draftLocked = busy || pending !== null || pendingDocument !== null;
   for (const field of fields) {
-    field.disabled = busy || pending !== null;
+    field.disabled = draftLocked;
   }
-  byId("send").disabled = busy || pending !== null;
-  for (const id of ["approve", "edit", "cancel"]) {
+  byId("send").disabled = draftLocked;
+  byId("document-preview").disabled = draftLocked;
+  for (const id of ["approve", "edit", "cancel", "use-document", "discard-document"]) {
     byId(id).disabled = busy;
   }
 }
@@ -97,7 +100,7 @@ async function execute(request, approvalId) {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (busy || pending) return;
+  if (busy || pending || pendingDocument !== null) return;
   if (!globalThis.crypto?.randomUUID) {
     status.textContent = "HTTPS 또는 localhost에서 페이지를 열어 주세요.";
     return;
@@ -138,3 +141,61 @@ function returnToDraft(message) {
 
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
 byId("cancel").addEventListener("click", () => returnToDraft("모델 호출을 취소했습니다."));
+
+byId("document-preview").addEventListener("click", async () => {
+  if (busy || pending || pendingDocument !== null) return;
+  if (!byId("user").reportValidity() || !byId("prompt").reportValidity()) return;
+  const text = byId("prompt").value;
+  const token = byId("token").value.trim();
+  busy = true;
+  updateControls();
+  answer.hidden = true;
+  answer.textContent = "";
+  status.textContent = "로컬 모델에서 문서의 식별 단서를 검토하고 있습니다.";
+  try {
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      "X-User-Id": byId("user").value.trim(),
+    });
+    if (token) headers.set("Authorization", "Bearer " + token);
+    const response = await fetch("../../v1/chat/privacy/document-preview", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text }),
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (!response.ok) {
+      status.textContent = response.status === 503
+        ? "로컬 검토를 완료하지 못했습니다. Ollama 실행 상태와 모델 설치를 확인하세요."
+        : `문서 검토 요청에 실패했습니다. HTTP ${response.status}`;
+      return;
+    }
+    pendingDocument = (await response.json()).text;
+    byId("document-text").textContent = pendingDocument;
+    byId("document-review").hidden = false;
+    status.textContent = pendingDocument === text
+      ? "검토에서 치환할 표현을 찾지 못했습니다. 메시지를 확인해 주세요."
+      : "제안된 문서를 확인한 뒤 메시지에 적용할 수 있습니다.";
+    byId("document-text").focus();
+  } catch {
+    status.textContent = "문서 검토 결과를 확인하지 못했습니다.";
+  } finally {
+    busy = false;
+    updateControls();
+  }
+});
+
+function closeDocumentReview(apply) {
+  if (busy || pendingDocument === null) return;
+  if (apply) byId("prompt").value = pendingDocument;
+  pendingDocument = null;
+  byId("document-text").textContent = "";
+  byId("document-review").hidden = true;
+  status.textContent = apply ? "제안을 적용했습니다. 메시지를 확인하고 요청을 보내세요." : "문서 검토를 취소했습니다.";
+  updateControls();
+  byId("prompt").focus();
+}
+
+byId("use-document").addEventListener("click", () => closeDocumentReview(true));
+byId("discard-document").addEventListener("click", () => closeDocumentReview(false));

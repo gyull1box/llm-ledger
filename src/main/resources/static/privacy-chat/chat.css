@@ -25,7 +25,7 @@ textarea { resize: vertical; }
 button { padding: .65rem .9rem; background: #245c42; color: white; border: 1px solid #245c42; border-radius: .4rem; font-weight: 650; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 .secondary { background: white; color: #245c42; }
-#send { margin-top: .8rem; }
+.submit-actions { margin-top: .8rem; }
 .actions { display: flex; gap: .45rem; flex-wrap: wrap; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border-radius: .4rem; background: #eef5ef; font: inherit; line-height: 1.65; }
 li { margin-bottom: .45rem; line-height: 1.5; }

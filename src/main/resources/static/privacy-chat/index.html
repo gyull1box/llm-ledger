@@ -27,7 +27,10 @@
         <label for="prompt">메시지</label>
         <textarea id="prompt" rows="7" maxlength="8192" required
           placeholder="예: 고객명: 홍길동, 결제액 125,000원의 결제 내역을 요약해 줘."></textarea>
-        <button id="send" type="submit">요청 보내기</button>
+        <div class="actions submit-actions">
+          <button id="send" type="submit">요청 보내기</button>
+          <button id="document-preview" class="secondary" type="button">로컬 문서 검토</button>
+        </div>
       </form>
 
       <section id="result" aria-labelledby="result-title">
@@ -41,6 +44,14 @@
             <button id="approve" type="button">가명 처리 후 실행</button>
             <button id="edit" class="secondary" type="button">메시지 수정</button>
             <button id="cancel" class="secondary" type="button">취소</button>
+          </div>
+        </div>
+        <div id="document-review" hidden>
+          <h3>문서 가명 처리 제안</h3>
+          <pre id="document-text" tabindex="0"></pre>
+          <div class="actions">
+            <button id="use-document" type="button">메시지에 적용</button>
+            <button id="discard-document" class="secondary" type="button">취소</button>
           </div>
         </div>
         <pre id="answer" tabindex="0" hidden></pre>

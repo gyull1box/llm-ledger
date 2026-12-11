@@ -40,6 +40,8 @@ spring:
           model: ${OLLAMA_CHAT_MODEL:qwen2.5:0.5b}
 
 gateway:
+  privacy:
+    document-model: ${GATEWAY_PRIVACY_DOCUMENT_MODEL:qwen2.5:7b}
   reconciliation:
     admin-token-sha256: ${GATEWAY_RECONCILIATION_ADMIN_TOKEN_SHA256:}
     repair-enabled: ${GATEWAY_RECONCILIATION_REPAIR_ENABLED:false}

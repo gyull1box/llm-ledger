@@ -41,7 +41,8 @@ class ProjectAuthenticationFilter implements WebFilter {
         "/v1/credits/{userId}/usage"
     ).stream().map(PathPatternParser.defaultInstance::parse).toList();
     private static final List<PathPattern> CHAT = List.of("/v1/chat/analyze", "/v1/chat/completions",
-        "/api/v1/chat/stream").stream().map(PathPatternParser.defaultInstance::parse).toList();
+        "/api/v1/chat/stream", "/v1/chat/privacy/document-preview")
+        .stream().map(PathPatternParser.defaultInstance::parse).toList();
 
     private final Map<String, Credential> credentials;
 

@@ -23,6 +23,7 @@ class ProjectAuthenticationFilterTest {
     private final WebTestClient client = WebTestClient.bindToRouterFunction(RouterFunctions.route()
         .POST("/v1/chat/analyze", request -> ServerResponse.ok().build())
         .POST("/v1/chat/completions", request -> ServerResponse.ok().build())
+        .POST("/v1/chat/privacy/document-preview", request -> ServerResponse.ok().build())
         .POST("/v1/chat/completions/{id}/ack", request -> {
             var principal = (ProjectAuthenticationFilter.Credential) request
                 .attribute(ProjectAuthenticationFilter.PRINCIPAL).orElseThrow();
@@ -40,7 +41,8 @@ class ProjectAuthenticationFilterTest {
 
     @Test
     void protectsAllGatewayRoutesAndLeavesHealthAvailable() {
-        for (String path : List.of("/v1/chat/analyze", "/v1/chat/completions", "/api/v1/chat/stream")) {
+        for (String path : List.of("/v1/chat/analyze", "/v1/chat/completions", "/api/v1/chat/stream",
+                "/v1/chat/privacy/document-preview")) {
             client.post().uri(path).exchange().expectStatus().isUnauthorized()
                 .expectHeader().valueEquals(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             client.post().uri(path).headers(headers -> headers.setBearerAuth(TOKEN))
