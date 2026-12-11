@@ -13,10 +13,63 @@ const suggestions = byId("suggestions");
 const privacyItems = byId("privacy-items");
 const privacyChoices = byId("privacy-choices");
 const answer = byId("answer");
+const settlement = byId("settlement");
+const settlementStatus = byId("settlement-status");
+const settlementAmounts = byId("settlement-amounts");
+const creditFormatter = new Intl.NumberFormat("ko-KR");
 const choices = new Map();
 let pending = null;
 let pendingDocument = null;
 let busy = false;
+let settlementCheck = null;
+
+function clearResult() {
+  settlementCheck?.abort();
+  settlementCheck = null;
+  settlement.hidden = true;
+  settlementAmounts.hidden = true;
+  answer.hidden = true;
+  answer.textContent = "";
+}
+
+async function showSettlement(request) {
+  const check = new AbortController();
+  settlementCheck = check;
+  const signal = AbortSignal.any([check.signal, AbortSignal.timeout(10000)]);
+  const user = encodeURIComponent(request.user);
+  const id = encodeURIComponent(request.id);
+  const headers = new Headers({ Accept: "application/json" });
+  if (request.token) headers.set("Authorization", "Bearer " + request.token);
+  settlement.hidden = false;
+  settlementStatus.textContent = "원장 기록을 기다리고 있습니다.";
+  try {
+    while (!signal.aborted) {
+      const response = await fetch(`../../v1/credits/${user}/settlements/${id}`, {
+        headers,
+        signal,
+        cache: "no-store",
+        redirect: "error",
+      });
+      if (response.ok) {
+        const { settlement: record } = await response.json();
+        if (check.signal.aborted) return;
+        if (record.state === "RECORDED") {
+          byId("charged-credits").textContent = creditFormatter.format(record.settledCredits) + " 크레딧";
+          byId("released-credits").textContent = creditFormatter.format(record.releasedCredits) + " 크레딧";
+          settlementAmounts.hidden = false;
+          settlementStatus.textContent = "정산이 원장에 기록되었습니다.";
+          return;
+        }
+      } else if (response.status !== 404 && response.status < 500) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  } catch {
+    if (check.signal.aborted) return;
+  }
+  if (!check.signal.aborted) settlementStatus.textContent = "아직 정산 내역을 확인하지 못했습니다.";
+}
 
 function updateControls() {
   const draftLocked = busy || pending !== null || pendingDocument !== null;
@@ -167,6 +220,7 @@ async function execute(request, approvalId) {
     answer.textContent = data.choices[0].message.content;
     answer.hidden = false;
     status.textContent = "처리가 완료되었습니다.";
+    void showSettlement(request);
     nextFocus = answer;
   } catch {
     status.textContent = "결과를 확인하지 못했습니다. 연결 상태를 확인하세요.";
@@ -194,8 +248,7 @@ form.addEventListener("submit", (event) => {
     status.textContent = "메시지를 8,192자 이하로 줄여 주세요.";
     return;
   }
-  answer.hidden = true;
-  answer.textContent = "";
+  clearResult();
   void execute({
     id: crypto.randomUUID(),
     user: byId("user").value.trim(),
@@ -243,8 +296,7 @@ byId("document-preview").addEventListener("click", async () => {
   const token = byId("token").value.trim();
   busy = true;
   updateControls();
-  answer.hidden = true;
-  answer.textContent = "";
+  clearResult();
   status.textContent = "로컬 모델에서 문서의 식별 단서를 검토하고 있습니다.";
   try {
     const headers = new Headers({

@@ -29,6 +29,9 @@ button:disabled { opacity: .55; cursor: default; }
 .actions { display: flex; gap: .45rem; flex-wrap: wrap; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border-radius: .4rem; background: #eef5ef; font: inherit; line-height: 1.65; }
 li { margin-bottom: .45rem; line-height: 1.5; }
+#settlement { border-top: 1px solid #d1ddd5; margin-top: 1rem; padding-top: 1rem; }
+#settlement-amounts div { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; }
+#settlement-amounts dd { margin: 0; font-variant-numeric: tabular-nums; }
 #privacy-items { margin: 1rem 0; }
 summary { cursor: pointer; font-weight: 650; }
 .privacy-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .4rem .75rem; align-items: center; margin-top: .65rem; }

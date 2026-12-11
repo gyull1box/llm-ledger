@@ -368,9 +368,12 @@ def exercise_privacy_browser():
         assert execution.value.status == 200
         assert execution.value.request.headers["idempotency-key"] == request_id
         expect(page.locator("#answer")).to_have_text(mock_answer)
+        records = [await_record(edited_id), await_record(request_id)]
+        expect(page.locator("#charged-credits")).to_have_text(f'{records[-1]["settledCredits"]:,} 크레딧')
+        expect(page.locator("#released-credits")).to_have_text(f'{records[-1]["releasedCredits"]:,} 크레딧')
+        expect(page.locator("#settlement-status")).to_have_text("정산이 원장에 기록되었습니다.")
         browser.close()
 
-    records = [await_record(edited_id), await_record(request_id)]
     assert all(record["outcome"] == "COMPLETED" and record["settledCredits"] > 0 for record in records), records
     charge = sum(record["settledCredits"] for record in records)
     assert get_json(path)["balanceCredits"] == before - charge
