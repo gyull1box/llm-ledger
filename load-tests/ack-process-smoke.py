@@ -338,6 +338,26 @@ def exercise_privacy_browser():
             page.get_by_role("button", name="요청 보내기").click()
         assert review_response.value.status == 428
         request_id = review_response.value.request.headers["idempotency-key"]
+        approval = review_response.value.json()["review"]["approvalId"]
+        expect(page.locator("#approval-expiry-time")).to_be_visible()
+        expect(page.locator("#approval-expiry-time")).to_have_attribute("datetime", re.compile(r"T\d{2}:\d{2}:\d{2}"))
+        before_expired = get_json(path)["balanceCredits"]
+        delivered_before_expired = delivered_messages()
+
+        def send_expired_approval(route):
+            headers = route.request.headers
+            headers["x-privacy-approval"] = "1." + approval.split(".", 1)[1]
+            route.continue_(headers=headers)
+
+        page.route("**/v1/chat/completions", send_expired_approval, times=1)
+        with page.expect_response(is_completion) as expired:
+            page.get_by_role("button", name="가명 처리 후 실행").click()
+        assert expired.value.status == 428
+        assert expired.value.json()["review"]["approvalId"] != "1." + approval.split(".", 1)[1]
+        expect(page.locator("#status")).to_contain_text("새 미리보기를 확인해 주세요.")
+        assert get_json(path)["balanceCredits"] == before_expired
+        assert delivered_messages() == delivered_before_expired
+
         with page.expect_response(is_completion) as execution:
             page.get_by_role("button", name="가명 처리 후 실행").click()
         assert execution.value.status == 200

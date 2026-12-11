@@ -6,6 +6,9 @@ const fields = [...form.querySelectorAll("input, textarea")];
 const status = byId("status");
 const review = byId("review");
 const preview = byId("preview");
+const approvalExpiry = byId("approval-expiry");
+const approvalExpiryTime = byId("approval-expiry-time");
+const expiryFormatter = new Intl.DateTimeFormat("ko-KR", { timeStyle: "medium" });
 const suggestions = byId("suggestions");
 const privacyItems = byId("privacy-items");
 const privacyChoices = byId("privacy-choices");
@@ -36,11 +39,22 @@ function clearReview() {
   pending = null;
   review.hidden = true;
   preview.textContent = "";
+  approvalExpiry.hidden = true;
+  approvalExpiryTime.textContent = "";
+  approvalExpiryTime.removeAttribute("datetime");
   suggestions.replaceChildren();
   privacyItems.open = false;
   privacyItems.hidden = true;
   privacyChoices.replaceChildren();
   choices.clear();
+}
+
+function showApprovalExpiry(value) {
+  const expiry = new Date(typeof value === "number" ? value * 1000 : value ?? NaN);
+  approvalExpiry.hidden = Number.isNaN(expiry.getTime());
+  if (approvalExpiry.hidden) return;
+  approvalExpiryTime.dateTime = expiry.toISOString();
+  approvalExpiryTime.textContent = expiryFormatter.format(expiry);
 }
 
 function refreshPreview() {
@@ -121,6 +135,7 @@ async function execute(request, approvalId) {
       const maskedText = data.review.maskedInput.messages.map((message) => message.content).join("\n\n");
       pending = { request, approvalId: data.review.approvalId, maskedText };
       status.textContent = data.message;
+      showApprovalExpiry(data.review.expiresAt);
       showChoices(data.review.items ?? []);
       const items = data.review.suggestions.map((text) => {
         const item = document.createElement("li");
