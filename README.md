@@ -6,15 +6,47 @@
 
 로컬 환경은 PostgreSQL 16과 pgvector, Redis, WireMock을 사용한다. 외부 계정이나 유료 API 키 없이 실행할 수 있다. 프로세스와 의존성 상태는 각각 `/actuator/health/liveness`와 `/actuator/health`에서 확인한다. [GitHub 저장소](https://github.com/gyull1box/llm-ledger)
 
-## 민감정보 검토 채팅
+## 로컬 실행
 
-게이트웨이 실행 후 [민감정보 검토 채팅](http://localhost:8080/privacy-chat/index.html)을 연다. 크레딧 계정의 사용자 UUID를 입력하고, 프로젝트 인증을 사용한다면 토큰도 입력한다.
+Git, JDK 25, Docker Compose가 필요하다. **일반 채팅과 규칙 기반 민감정보 검토는 기본 구성으로 실행**된다. **로컬 문서 검토**를 사용하려면 3단계에서 Ollama와 모델을 추가로 준비한다.
 
-`고객명: 홍길동, 결제액 125,000원을 요약해 줘.`를 보내면 `고객명: <NAME_1>`과 원래 결제액을 확인할 수 있다. 가명 처리 후 실행을 누르면 결과가 표시된다. 메시지 수정은 편집 상태로 돌아가고, 취소는 모델을 호출하지 않고 검토를 닫는다.
+### 1. 프로젝트와 테스트 계정 준비
 
-이력서나 자유문은 **로컬 문서 검토**로 검토안을 먼저 만들 수 있다. Compose의 Ollama 프로필을 쓰는 경우 `docker compose --profile ollama up -d`, `docker compose exec ollama ollama pull qwen2.5:7b`로 준비한다. 로컬 검토 모델은 `GATEWAY_PRIVACY_DOCUMENT_MODEL` 환경 변수로 지정할 수 있다.
+Docker를 실행한 뒤 PowerShell에서 다음 명령을 실행한다. 이미 저장소를 내려받았다면 프로젝트 폴더에서 `git pull --ff-only`로 갱신하고 `docker compose`부터 실행한다.
 
-로컬 모델은 규칙으로 1차 마스킹한 텍스트에서 식별 단서 후보를 제안한다. 서버는 원문에 실제로 있는 표현만 일관된 가명으로 바꾸며, 모델 전송 전에 사용자가 제안을 확인하고 적용 여부를 선택한다. 실제 채팅 요청은 **요청 보내기**로 별도로 실행한다.
+```powershell
+git clone https://github.com/gyull1box/llm-ledger.git
+cd llm-ledger
+docker compose up -d --wait
+docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_credits (user_id, balance_credits) VALUES ('00000000-0000-4000-8000-000000000001', 10000) ON CONFLICT DO NOTHING;"
+.\gradlew.bat bootRun
+```
+
+테스트 계정은 최초 실행에만 생성되며 이전 잔액은 유지된다. macOS와 Linux에서는 마지막 명령을 `./gradlew bootRun`으로 실행한다. 서버가 실행 중일 때 [게이트웨이 상태](http://127.0.0.1:8080/actuator/health)에서 `UP`을 확인한다.
+
+### 2. 채팅에서 가명 처리 확인
+
+[민감정보 검토 채팅](http://localhost:8080/privacy-chat/index.html)을 열고 사용자 ID에 `00000000-0000-4000-8000-000000000001`을 입력한다. 모델은 `gateway`를 사용한다. 기본 로컬 설정에서는 토큰을 비워 두고, 인증을 켠 환경에서는 등록한 사용자 ID와 프로젝트 토큰을 입력한다.
+
+`고객명: 홍길동, 결제액 125,000원을 요약해 줘.`를 보내면 `고객명: <NAME_1>`과 원래 결제액을 확인할 수 있다. **가명 처리 후 실행**을 누르면 처리 결과가 표시된다. **메시지 수정**으로 돌아가거나 **취소**할 수도 있다. 기본 구성의 답변은 WireMock 테스트 응답이다.
+
+### 3. 선택 사항 · 로컬 문서 검토
+
+이력서나 자유문 속 간접 식별 단서를 검토하려면 별도 터미널에서 Ollama와 기본 모델을 준비한다.
+
+```powershell
+docker compose --profile ollama up -d ollama
+docker compose exec ollama ollama pull qwen2.5:7b
+Invoke-RestMethod http://127.0.0.1:11434/api/tags
+```
+
+이미 [Ollama](https://ollama.com/download)를 설치해 실행 중이면 위 Compose 명령 대신 `ollama pull qwen2.5:7b`를 실행한 뒤 같은 주소에서 모델 목록을 확인한다. 두 방식 모두 `127.0.0.1:11434`를 사용하므로 하나만 실행한다.
+
+모델 목록에 `qwen2.5:7b`가 표시되면 채팅 화면에서 문서를 붙여넣고 **로컬 문서 검토 → 메시지에 적용 → 요청 보내기** 순서로 진행한다. 제안이 마음에 들지 않으면 취소하거나 적용 후 직접 수정할 수 있다.
+
+문서 검토에는 Spring의 `ollama` 프로필이 필요 없다. 다른 로컬 검토 모델을 쓰려면 `GATEWAY_PRIVACY_DOCUMENT_MODEL`에 내려받은 모델명을 지정하고 게이트웨이를 재시작한다.
+
+화면에서 크레딧이 부족하다고 나오면 테스트 계정의 기존 잔액을 확인한다. 문서 검토에서 `503`이 나오면 Ollama가 실행 중인지, 모델 목록에 설정한 모델이 있는지 확인한다.
 
 ## 해결하는 문제
 
@@ -139,6 +171,10 @@ sequenceDiagram
     GW->>GW: 민감정보 탐지와 마스킹 미리보기 생성
     GW-->>App: PII 경고, 구조화 프롬프트, 모델 선택 견적
     App->>GW: POST /v1/chat/completions
+    opt 민감정보 탐지
+        GW-->>App: 428과 가명 처리 미리보기
+        App->>GW: 승인 값과 동일 요청 재전송
+    end
     GW->>RD: 크레딧 홀딩 및 만료 시각 등록
     GW->>LLM: 마스킹한 프롬프트
     LLM-->>GW: "<PHO" 청크
@@ -211,31 +247,9 @@ com.example.llmledger
 
 도메인은 Spring과 저장소에 의존하지 않는다. 애플리케이션 계층은 포트를 통해 외부 시스템에 접근하고, 어댑터가 포트를 구현한다. 각 하위 패키지는 해당 Phase에서 구현과 함께 추가한다.
 
-## 로컬 실행
+## 선택 사항 · Ollama 폴백과 임베딩
 
-Java 25와 Docker Compose가 필요하다. PowerShell에서 다음 명령을 실행한다.
-
-```powershell
-docker compose config --quiet
-docker compose up -d --wait
-docker compose ps
-docker compose exec postgres psql -U gateway -d gateway -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
-docker compose exec postgres psql -U gateway -d gateway -c '\dt'
-docker compose exec postgres psql -U gateway -d gateway -c '\di'
-docker compose exec redis redis-cli ping
-.\gradlew.bat build
-.\gradlew.bat bootRun
-```
-
-`bootRun`이 실행 중일 때 다른 PowerShell 창에서 확인한다. 첫 번째 명령은 `UP` 상태를 반환하고, 두 번째 명령은 WireMock에서 SSE 데이터 프레임과 `[DONE]`을 반환한다. `model`을 `fallback-mock`으로 바꾸면 폴백 응답을 독립적으로 확인할 수 있다.
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8080/actuator/health
-'{"model":"primary-mock","stream":true,"messages":[{"role":"user","content":"hello"}]}' |
-    curl.exe -fsSN -H "Content-Type: application/json" --data-binary "@-" http://127.0.0.1:8089/v1/chat/completions
-```
-
-CPU로 실행할 수 있는 로컬 Ollama 옵션은 다음 명령으로 활성화한다. 모델은 처음 한 번 내려받는다.
+채팅 폴백과 캐시 임베딩까지 Ollama로 실행하려면 별도 모델 두 개를 추가한다. 아래는 Compose의 Ollama를 사용하는 예다. 네이티브 Ollama를 실행 중이면 컨테이너 시작을 건너뛰고 `ollama pull`로 모델을 내려받는다.
 
 ```powershell
 docker compose --profile ollama up -d ollama
