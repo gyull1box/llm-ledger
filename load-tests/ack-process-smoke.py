@@ -275,8 +275,8 @@ def exercise_privacy_browser():
 
     path = f"/v1/credits/{ACCOUNT}"
     before = get_json(path)["balanceCredits"]
-    prompt = "고객명: 홍길동, 결제액 125,000원을 요약해 줘."
-    masked_prompt = "고객명: <NAME_1>, 결제액 125,000원을 요약해 줘."
+    prompt = "고객명: 홍길동, 연락처 010-1234-5678, 결제액 125,000원을 요약해 줘."
+    edited_prompt = "고객명: [제외], 연락처 회신 완료, 결제액 125,000원을 요약해 줘."
 
     def is_completion(response):
         return response.url == URL + "/v1/chat/completions"
@@ -292,7 +292,7 @@ def exercise_privacy_browser():
         with page.expect_response(is_completion) as review_response:
             page.get_by_role("button", name="요청 보내기").click()
         assert review_response.value.status == 428
-        expect(page.locator("#preview")).to_contain_text("고객명: <NAME_1>, 결제액 125,000원")
+        expect(page.locator("#preview")).to_contain_text("고객명: <NAME_1>, 연락처 <PHONE_1>, 결제액 125,000원")
         page.get_by_role("button", name="취소", exact=True).click()
         expect(page.locator("#review")).to_be_hidden()
         assert get_json(path)["balanceCredits"] == before
@@ -300,10 +300,27 @@ def exercise_privacy_browser():
         with page.expect_response(is_completion) as review_response:
             page.get_by_role("button", name="요청 보내기").click()
         assert review_response.value.status == 428
+        page.get_by_text("민감정보 항목별 처리", exact=True).click()
+        page.get_by_label("<NAME_1> 처리 방식", exact=True).select_option("omit")
+        page.get_by_label("<PHONE_1> 처리 방식", exact=True).select_option("replace")
+        expect(page.get_by_role("button", name="가명 처리 후 실행")).to_be_disabled()
         page.get_by_role("button", name="가명본 편집", exact=True).click()
-        expect(page.get_by_label("메시지", exact=True)).to_have_value(masked_prompt)
+        expect(page.locator("#review")).to_be_visible()
+        page.get_by_label("<PHONE_1> 대체 정보", exact=True).fill("회신 완료")
+        expect(page.locator("#preview")).to_have_text(edited_prompt)
+        page.get_by_role("button", name="가명본 편집", exact=True).click()
+        expect(page.get_by_label("메시지", exact=True)).to_have_value(edited_prompt)
         expect(page.locator("#review")).to_be_hidden()
         assert get_json(path)["balanceCredits"] == before
+        with page.expect_response(is_completion) as edited_execution:
+            page.get_by_role("button", name="요청 보내기").click()
+        assert edited_execution.value.status == 200
+        edited_request = edited_execution.value.request
+        assert edited_request.headers["idempotency-key"] != review_response.value.request.headers["idempotency-key"]
+        assert "x-privacy-approval" not in edited_request.headers
+        assert edited_request.post_data_json["messages"][0]["content"] == edited_prompt
+        expect(page.locator("#answer")).to_have_text("Hello from primary-mock")
+        edited_id = edited_request.headers["idempotency-key"]
         page.get_by_label("메시지", exact=True).fill(prompt)
 
         with page.expect_response(is_completion) as review_response:
@@ -317,13 +334,21 @@ def exercise_privacy_browser():
         expect(page.locator("#answer")).to_have_text("Hello from primary-mock")
         browser.close()
 
-    record = await_record(request_id)
-    charge = record["settledCredits"]
-    assert record["outcome"] == "COMPLETED" and charge > 0, record
+    records = [await_record(edited_id), await_record(request_id)]
+    assert all(record["outcome"] == "COMPLETED" and record["settledCredits"] > 0 for record in records), records
+    charge = sum(record["settledCredits"] for record in records)
     assert get_json(path)["balanceCredits"] == before - charge
     assert int(postgres(f"SELECT balance_credits FROM user_credits WHERE user_id = '{ACCOUNT}'")) == before - charge
-    assert postgres(f"SELECT count(*) FROM settlement_ledger WHERE idempotency_key = '{request_id}'") == "1"
-    print(f"Chromium privacy chat: balance {before} -> {before - charge}, one ledger row, charged {charge}", flush=True)
+    for settled_id in (edited_id, request_id):
+        assert postgres(f"SELECT count(*) FROM settlement_ledger WHERE idempotency_key = '{settled_id}'") == "1"
+    with urllib.request.urlopen("http://127.0.0.1:8089/__admin/requests", timeout=5) as response:
+        delivered = [json.loads(event["request"]["body"]) for event in json.load(response)["requests"]
+                     if event["request"]["url"] == "/v1/chat/completions"]
+    assert len(delivered) == 2, delivered
+    messages = [payload["messages"][-1]["content"] for payload in delivered]
+    assert edited_prompt in messages
+    assert all("홍길동" not in text and "010-1234-5678" not in text for text in messages)
+    print(f"Chromium privacy chat: selected values delivered, balance {before} -> {before - charge}, one ledger row per request", flush=True)
 
 
 def main():

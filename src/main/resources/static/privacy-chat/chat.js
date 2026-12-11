@@ -7,7 +7,10 @@ const status = byId("status");
 const review = byId("review");
 const preview = byId("preview");
 const suggestions = byId("suggestions");
+const privacyItems = byId("privacy-items");
+const privacyChoices = byId("privacy-choices");
 const answer = byId("answer");
+const choices = new Map();
 let pending = null;
 let pendingDocument = null;
 let busy = false;
@@ -19,8 +22,13 @@ function updateControls() {
   }
   byId("send").disabled = draftLocked;
   byId("document-preview").disabled = draftLocked;
-  for (const id of ["approve", "edit-masked", "edit", "cancel", "use-document", "discard-document"]) {
+  for (const id of ["edit-masked", "edit", "cancel", "use-document", "discard-document"]) {
     byId(id).disabled = busy;
+  }
+  byId("approve").disabled = busy || [...choices.values()].some(({ mode }) => mode.value !== "keep");
+  for (const { mode, replacement } of choices.values()) {
+    mode.disabled = busy;
+    replacement.disabled = busy;
   }
 }
 
@@ -29,6 +37,52 @@ function clearReview() {
   review.hidden = true;
   preview.textContent = "";
   suggestions.replaceChildren();
+  privacyItems.open = false;
+  privacyItems.hidden = true;
+  privacyChoices.replaceChildren();
+  choices.clear();
+}
+
+function refreshPreview() {
+  preview.textContent = pending.maskedText.replace(/<[A-Z_]+_\d+>/g, (placeholder) => {
+    const choice = choices.get(placeholder);
+    if (choice?.mode.value === "omit") return "[제외]";
+    if (choice?.mode.value === "replace") return choice.replacement.value.trim() || placeholder;
+    return placeholder;
+  });
+}
+
+function showChoices(items) {
+  choices.clear();
+  privacyChoices.replaceChildren();
+  privacyItems.hidden = items.length === 0;
+  privacyItems.open = false;
+  for (const { placeholder, replacementHint } of items) {
+    const group = document.createElement("div");
+    group.className = "privacy-choice";
+    const mode = document.createElement("select");
+    mode.setAttribute("aria-label", placeholder + " 처리 방식");
+    mode.append(new Option("가명 유지", "keep"), new Option("제외", "omit"), new Option("대체 정보 입력", "replace"));
+    const replacement = document.createElement("input");
+    replacement.setAttribute("aria-label", placeholder + " 대체 정보");
+    replacement.placeholder = replacementHint;
+    replacement.maxLength = byId("prompt").maxLength;
+    replacement.autocomplete = "off";
+    replacement.hidden = true;
+    mode.addEventListener("change", () => {
+      replacement.hidden = mode.value !== "replace";
+      refreshPreview();
+      updateControls();
+      if (!replacement.hidden) replacement.focus();
+    });
+    replacement.addEventListener("input", refreshPreview);
+    const token = document.createElement("code");
+    token.textContent = placeholder;
+    group.append(token, mode, replacement);
+    privacyChoices.append(group);
+    choices.set(placeholder, { mode, replacement });
+  }
+  refreshPreview();
 }
 
 async function execute(request, approvalId) {
@@ -55,9 +109,10 @@ async function execute(request, approvalId) {
 
     if (response.status === 428) {
       const data = await response.json();
-      pending = { request, approvalId: data.review.approvalId };
+      const maskedText = data.review.maskedInput.messages.map((message) => message.content).join("\n\n");
+      pending = { request, approvalId: data.review.approvalId, maskedText };
       status.textContent = data.message;
-      preview.textContent = data.review.maskedInput.messages.map((message) => message.content).join("\n\n");
+      showChoices(data.review.items ?? []);
       const items = data.review.suggestions.map((text) => {
         const item = document.createElement("li");
         item.textContent = text;
@@ -132,7 +187,7 @@ form.addEventListener("submit", (event) => {
 });
 
 byId("approve").addEventListener("click", () => {
-  if (!busy && pending) void execute(pending.request, pending.approvalId);
+  if (pending && !byId("approve").disabled) void execute(pending.request, pending.approvalId);
 });
 
 function returnToDraft(message, replacement) {
@@ -144,8 +199,16 @@ function returnToDraft(message, replacement) {
   byId("prompt").focus();
 }
 
-byId("edit-masked").addEventListener("click", () =>
-  returnToDraft("가명본을 편집창에 넣었습니다. 필요한 정보만 추가한 뒤 다시 보내세요.", preview.textContent));
+byId("edit-masked").addEventListener("click", () => {
+  for (const { mode, replacement } of choices.values()) {
+    if (mode.value === "replace" && !replacement.value.trim()) {
+      status.textContent = "대체 정보를 입력하거나 다른 처리 방식을 선택하세요.";
+      replacement.focus();
+      return;
+    }
+  }
+  returnToDraft("선택한 내용을 편집창에 넣었습니다. 메시지를 확인한 뒤 다시 보내세요.", preview.textContent);
+});
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
 byId("cancel").addEventListener("click", () => returnToDraft("모델 호출을 취소했습니다."));
 

@@ -2,6 +2,8 @@ package com.example.llmledger.application.gateway;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.MatchResult;
@@ -13,7 +15,7 @@ import reactor.core.publisher.Mono;
 final class PiiMaskingSession implements AutoCloseable {
     private record Identifier(String type, String value) {}
 
-    private final Map<String, String> originals = new HashMap<>();
+    private final Map<String, String> originals = new LinkedHashMap<>();
     private final StringBuilder pending = new StringBuilder();
     private final ChatInput maskedInput;
     private boolean closed;
@@ -76,6 +78,10 @@ final class PiiMaskingSession implements AutoCloseable {
 
     boolean hasType(String type) {
         return originals.keySet().stream().anyMatch(token -> token.startsWith("<" + type + "_"));
+    }
+
+    List<String> placeholders() {
+        return List.copyOf(originals.keySet());
     }
 
     String restoreText(String text) {

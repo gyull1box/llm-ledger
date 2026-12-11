@@ -19,8 +19,8 @@ form, section { min-width: 0; padding: 1.4rem; background: white; border: 1px so
 label { display: block; margin: 1rem 0 .35rem; font-weight: 650; }
 small, #status { color: #475e52; }
 small { margin-left: .4rem; font-weight: 400; }
-input, textarea, button { font: inherit; }
-input, textarea { width: 100%; box-sizing: border-box; padding: .65rem; border: 1px solid #a2b4aa; border-radius: .4rem; background: #fbfdfb; }
+input, textarea, select, button { font: inherit; }
+input, textarea, select { width: 100%; box-sizing: border-box; padding: .65rem; border: 1px solid #a2b4aa; border-radius: .4rem; background: #fbfdfb; }
 textarea { resize: vertical; }
 button { padding: .65rem .9rem; background: #245c42; color: white; border: 1px solid #245c42; border-radius: .4rem; font-weight: 650; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
@@ -29,6 +29,10 @@ button:disabled { opacity: .55; cursor: default; }
 .actions { display: flex; gap: .45rem; flex-wrap: wrap; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border-radius: .4rem; background: #eef5ef; font: inherit; line-height: 1.65; }
 li { margin-bottom: .45rem; line-height: 1.5; }
+#privacy-items { margin: 1rem 0; }
+summary { cursor: pointer; font-weight: 650; }
+.privacy-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .4rem .75rem; align-items: center; margin-top: .65rem; }
+.privacy-choice input { grid-column: 1 / -1; }
 :focus-visible { outline: 3px solid #94631b; outline-offset: 2px; }
 
 @media (max-width: 700px) {

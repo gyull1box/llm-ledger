@@ -44,7 +44,8 @@ public final class PiiGuardService {
             if (session.hasType("ORG") || session.hasType("QUASI")) {
                 suggestions.add("서류를 검토할 때는 회사·학교의 실명이나 출생연도와 지역 조합 대신 산업군, 학력 수준, 직무와 성과를 제공하세요.");
             }
-            return new Review(approvalId(material.toString()), masked, suggestions);
+            var items = session.placeholders().stream().map(PiiGuardService::reviewItem).toList();
+            return new Review(approvalId(material.toString()), masked, suggestions, items);
         }
     }
 
@@ -64,9 +65,27 @@ public final class PiiGuardService {
         }
     }
 
-    public record Review(String approvalId, ChatInput maskedInput, List<String> suggestions) {
+    private static ReviewItem reviewItem(String placeholder) {
+        String type = placeholder.substring(1, placeholder.lastIndexOf('_'));
+        String hint = switch (type) {
+            case "NAME" -> "예: 기존 고객";
+            case "PHONE", "EMAIL" -> "예: 회신 완료";
+            case "RRN" -> "예: 본인 확인 완료";
+            case "ACCOUNT" -> "예: 내부 대조 결과 일치";
+            case "API_KEY" -> "예: 인증 오류 401";
+            case "ORG" -> "예: 중소 소프트웨어 기업";
+            case "QUASI" -> "예: 개발 경력 7년";
+            default -> "작업에 필요한 확인 결과나 집계값";
+        };
+        return new ReviewItem(placeholder, hint);
+    }
+
+    public record ReviewItem(String placeholder, String replacementHint) {}
+
+    public record Review(String approvalId, ChatInput maskedInput, List<String> suggestions, List<ReviewItem> items) {
         public Review {
             suggestions = List.copyOf(suggestions);
+            items = List.copyOf(items);
         }
     }
 
