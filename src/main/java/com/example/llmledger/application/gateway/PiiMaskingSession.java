@@ -86,7 +86,12 @@ final class PiiMaskingSession implements AutoCloseable {
 
     String restoreText(String text) {
         return PiiDetector.PLACEHOLDER.matcher(text).replaceAll(match ->
-            Matcher.quoteReplacement(originals.getOrDefault(match.group(), match.group())));
+            Matcher.quoteReplacement(restoreForRescan(match.group())));
+    }
+
+    private String restoreForRescan(String token) {
+        return token.startsWith("<ADDRESS_") || token.startsWith("<ID_") || token.startsWith("<LINK_")
+            ? token : originals.getOrDefault(token, token);
     }
 
     Flux<String> restore(Flux<String> upstream) {
@@ -116,7 +121,8 @@ final class PiiMaskingSession implements AutoCloseable {
                 pending.append(character);
                 if (character == '>') {
                     String token = pending.toString();
-                    output.append(token.startsWith("<API_KEY_") ? token : originals.getOrDefault(token, token));
+                    output.append(token.startsWith("<API_KEY_") || token.startsWith("<LINK_")
+                        ? token : originals.getOrDefault(token, token));
                     pending.setLength(0);
                 } else if (pending.length() >= PiiDetector.MAX_PLACEHOLDER_LENGTH
                         || character != '<' && !isTokenCharacter(character)) {

@@ -3,12 +3,14 @@ package com.example.llmledger.application.gateway;
 import java.util.regex.Pattern;
 
 final class PiiDetector {
-    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY|NAME|ORG|QUASI)_[0-9]{1,9}>");
+    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY|NAME|ORG|QUASI|ADDRESS|ID|LINK)_[0-9]{1,9}>");
     static final int MAX_PLACEHOLDER_LENGTH = 19;
     private static final String NAME_CONTEXT =
         "(?<![\\p{L}\\p{N}_])(?:(?:고객명|담당자명|성명|이름|지원자명|추천인명)[ \\t]*[:：=][ \\t]*"
             + "|(?:고객|지원자|담당자|추천인)[ \\t]+(?=[가-힣]{2,5}[ \\t]*\\([ \\t]*"
             + "(?:\\d{6}-[1-8]\\d{6}|010-\\d{4}-\\d{4})))";
+    private static final String FIELD_START = "(?<![\\p{L}\\p{N}_])";
+    private static final String FIELD_SEPARATOR = "[ \\t]*[:：=][ \\t]*";
 
     // Specific formats precede the ambiguous bank account shape.
     static final Pattern SENSITIVE = Pattern.compile(
@@ -24,11 +26,19 @@ final class PiiDetector {
         + "|(?<QUASI>(?<!\\d)(?:19\\d{2}|20\\d{2}|\\d{2})년생[ \\t]+\\d{2}학번(?![\\d]))"
         + "|(?<QUASIRESIDENCE>(?<!\\d)(?:19\\d{2}|20\\d{2}|\\d{2})년생[ \\t]+"
         + "[가-힣]{2,8}[ \\t]+[가-힣]{2,8}(?:구|시|군))(?=[ \\t]+거주)"
-        + "|이름(?:은|이)[ \\t]+(?:알파벳|초성)[ \\t]+(?<INITIAL>[A-Za-zㄱ-ㅎ])(?=(?:으)?로[ \\t]+시작)");
+        + "|이름(?:은|이)[ \\t]+(?:알파벳|초성)[ \\t]+(?<INITIAL>[A-Za-zㄱ-ㅎ])(?=(?:으)?로[ \\t]+시작)"
+        + "|" + FIELD_START + "(?:사번|학번)" + FIELD_SEPARATOR
+        + "(?<ID>(?=[A-Za-z0-9_-]{0,31}\\d)[A-Za-z0-9][A-Za-z0-9_-]{2,31})(?![A-Za-z0-9_-])"
+        + "|" + FIELD_START + "(?:포트폴리오(?:[ \\t]*URL)?|개인(?:[ \\t]*홈페이지)?[ \\t]*URL|SNS(?:[ \\t]*계정)?|GitHub)"
+        + FIELD_SEPARATOR + "(?<LINK>(?:(?:https?://|(?:www\\.)?[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/)"
+        + "[^\\s,;<>\"\\x60]+|@[A-Za-z0-9_.-]{2,64}))(?![\\p{L}\\p{N}_])"
+        + "|" + FIELD_START + "(?:(?:(?:자택|배송)[ \\t]*)?주소|거주지)" + FIELD_SEPARATOR
+        + "(?<ADDRESS>[가-힣][가-힣0-9.() \\t-]{1,118}[가-힣0-9)])(?=[ \\t]*(?:[,;\\r\\n]|$))",
+        Pattern.CASE_INSENSITIVE);
 
     // Java regex named groups do not permit underscores.
     static final String[] TYPES = {"APIKEY", "EMAIL", "PHONE", "RRN", "ACCOUNT", "NAME", "ORG",
-        "QUASI", "QUASIRESIDENCE", "INITIAL"};
+        "QUASI", "QUASIRESIDENCE", "INITIAL", "ID", "LINK", "ADDRESS"};
 
     private PiiDetector() {}
 }

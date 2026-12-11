@@ -10,6 +10,35 @@ import reactor.test.StepVerifier;
 
 class PiiMaskingSessionTest {
     @Test
+    void masksLabeledDocumentFieldsAndPreservesOtherNumericValues() {
+        String text = """
+            배송 주소: 서울 강남구 가상로 18 402호, 결제액: 125,000원
+            사번: EMP-2025-009
+            학번: 202412345
+            포트폴리오 URL: https://example.org/customer?token=sk-synthetic1234
+            SNS 계정: @synthetic_user
+            거래일: 2026-12-11, 처리 건수: 18
+            """;
+        try (var session = new PiiMaskingSession(ChatInput.text(text))) {
+            assertEquals("""
+                배송 주소: <ADDRESS_1>, 결제액: 125,000원
+                사번: <ID_1>
+                학번: <ID_2>
+                포트폴리오 URL: <LINK_1>
+                SNS 계정: <LINK_2>
+                거래일: 2026-12-11, 처리 건수: 18
+                """, session.maskedInput().messages().getFirst().content());
+            assertEquals("<ADDRESS_1> <ID_1> <LINK_1>", session.restoreText("<ADDRESS_1> <ID_1> <LINK_1>"));
+            StepVerifier.create(session.restore(Flux.just("<LI", "NK_1>")))
+                .expectNext("<LINK_1>").expectComplete().verify(Duration.ofSeconds(5));
+        }
+        StepVerifier.create(PiiGuardService.protect(ChatInput.text("<LINK_1>"), true, (masked, cache) -> {
+            assertTrue(!cache);
+            return Flux.just(masked.messages().getFirst().content());
+        })).expectNext("<LINK_1>").expectComplete().verify(Duration.ofSeconds(5));
+    }
+
+    @Test
     void masksCustomerInProseAndDoesNotRestoreCredentialInOutput() {
         var input = ChatInput.text("고객 홍길동(901010-1234567, 010-1234-5678)의 결제 125,000원과 `sk-live-9876543210` 오류를 요약해줘.");
         try (var session = new PiiMaskingSession(input)) {

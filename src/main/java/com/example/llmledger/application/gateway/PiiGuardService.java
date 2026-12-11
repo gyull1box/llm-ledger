@@ -75,6 +75,9 @@ public final class PiiGuardService {
             case "API_KEY" -> "예: 인증 오류 401";
             case "ORG" -> "예: 중소 소프트웨어 기업";
             case "QUASI" -> "예: 개발 경력 7년";
+            case "ADDRESS" -> "예: 수도권 거주";
+            case "ID" -> "예: 내부 인증 완료";
+            case "LINK" -> "예: 포트폴리오에 결제 API 프로젝트가 포함됨";
             default -> "작업에 필요한 확인 결과나 집계값";
         };
         return new ReviewItem(placeholder, hint);
@@ -92,7 +95,8 @@ public final class PiiGuardService {
     static Flux<String> protect(ChatInput input, boolean cacheAllowed,
                                 BiFunction<ChatInput, Boolean, Flux<String>> execute) {
         return Flux.using(() -> new PiiMaskingSession(input), session ->
-            session.restore(execute.apply(session.maskedInput(), cacheAllowed && !session.hasSensitiveData())),
+            session.restore(execute.apply(session.maskedInput(), cacheAllowed && !session.hasSensitiveData()
+                && input.messages().stream().noneMatch(turn -> PiiDetector.PLACEHOLDER.matcher(turn.content()).find()))),
             PiiMaskingSession::close);
     }
 
