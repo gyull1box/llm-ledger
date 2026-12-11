@@ -80,10 +80,20 @@ public final class PiiGuardService {
             case "LINK" -> "예: 포트폴리오에 결제 API 프로젝트가 포함됨";
             default -> "작업에 필요한 확인 결과나 집계값";
         };
-        return new ReviewItem(placeholder, hint);
+        var internalResults = switch (type) {
+            case "RRN" -> List.of("본인 확인 완료", "본인 확인 불가", "본인 확인 필요");
+            case "ACCOUNT" -> List.of("내부 대조 결과 일치", "내부 대조 결과 불일치", "내부 대조 필요");
+            case "PHONE", "EMAIL" -> List.of("회신 완료", "회신 없음", "연락 가능 여부 확인 필요");
+            default -> List.<String>of();
+        };
+        return new ReviewItem(placeholder, hint, internalResults);
     }
 
-    public record ReviewItem(String placeholder, String replacementHint) {}
+    public record ReviewItem(String placeholder, String replacementHint, List<String> internalResults) {
+        public ReviewItem {
+            internalResults = List.copyOf(internalResults);
+        }
+    }
 
     public record Review(String approvalId, ChatInput maskedInput, List<String> suggestions, List<ReviewItem> items) {
         public Review {

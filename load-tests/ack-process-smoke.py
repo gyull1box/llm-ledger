@@ -276,9 +276,9 @@ def exercise_privacy_browser():
 
     path = f"/v1/credits/{ACCOUNT}"
     before = get_json(path)["balanceCredits"]
-    prompt = "고객명: 홍길동, 연락처 010-1234-5678, 결제액 125,000원을 요약해 줘."
-    edited_prompt = "고객명: [제외], 연락처 회신 완료, 결제액 125,000원을 요약해 줘."
-    masked_prompt = "고객명: <NAME_1>, 연락처 <PHONE_1>, 결제액 125,000원을 요약해 줘."
+    prompt = "고객명: 홍길동, 연락처 010-1234-5678, 계좌 123-45-678901, 결제액 125,000원을 요약해 줘."
+    edited_prompt = "고객명: [제외], 연락처 회신 완료, 계좌 내부 대조 결과 일치, 결제액 125,000원을 요약해 줘."
+    masked_prompt = "고객명: <NAME_1>, 연락처 <PHONE_1>, 계좌 <ACCOUNT_1>, 결제액 125,000원을 요약해 줘."
     mock_answer = re.compile(r"^Hello from (?:primary|fallback)-mock$")
 
     def is_completion(response):
@@ -301,7 +301,7 @@ def exercise_privacy_browser():
         with page.expect_response(is_completion) as review_response:
             page.get_by_role("button", name="요청 보내기").click()
         assert review_response.value.status == 428
-        expect(page.locator("#preview")).to_contain_text("고객명: <NAME_1>, 연락처 <PHONE_1>, 결제액 125,000원")
+        expect(page.locator("#preview")).to_have_text(masked_prompt)
         page.get_by_role("button", name="취소", exact=True).click()
         expect(page.locator("#review")).to_be_hidden()
         assert get_json(path)["balanceCredits"] == before
@@ -315,7 +315,8 @@ def exercise_privacy_browser():
         expect(page.get_by_role("button", name="가명 처리 후 실행")).to_be_disabled()
         page.get_by_role("button", name="가명본 편집", exact=True).click()
         expect(page.locator("#review")).to_be_visible()
-        page.get_by_label("<PHONE_1> 대체 정보", exact=True).fill("회신 완료")
+        page.get_by_label("<PHONE_1> 처리 방식", exact=True).select_option(label="회신 완료")
+        page.get_by_label("<ACCOUNT_1> 처리 방식", exact=True).select_option(label="내부 대조 결과 일치")
         expect(page.locator("#preview")).to_have_text(edited_prompt)
         page.get_by_role("button", name="가명본 편집", exact=True).click()
         expect(page.get_by_label("메시지", exact=True)).to_have_value(edited_prompt)

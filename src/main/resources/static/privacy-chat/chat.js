@@ -48,6 +48,9 @@ function refreshPreview() {
     const choice = choices.get(placeholder);
     if (choice?.mode.value === "omit") return "[제외]";
     if (choice?.mode.value === "replace") return choice.replacement.value.trim() || placeholder;
+    if (choice?.mode.value.startsWith("result:")) {
+      return choice.internalResults[Number(choice.mode.value.slice("result:".length))] ?? placeholder;
+    }
     return placeholder;
   });
 }
@@ -57,12 +60,18 @@ function showChoices(items) {
   privacyChoices.replaceChildren();
   privacyItems.hidden = items.length === 0;
   privacyItems.open = false;
-  for (const { placeholder, replacementHint } of items) {
+  for (const { placeholder, replacementHint, internalResults = [] } of items) {
     const group = document.createElement("div");
     group.className = "privacy-choice";
     const mode = document.createElement("select");
     mode.setAttribute("aria-label", placeholder + " 처리 방식");
     mode.append(new Option("가명 유지", "keep"), new Option("제외", "omit"), new Option("대체 정보 입력", "replace"));
+    if (internalResults.length > 0) {
+      const group = document.createElement("optgroup");
+      group.label = "내부 확인 결과";
+      internalResults.forEach((result, index) => group.append(new Option(result, "result:" + index)));
+      mode.append(group);
+    }
     const replacement = document.createElement("input");
     replacement.setAttribute("aria-label", placeholder + " 대체 정보");
     replacement.placeholder = replacementHint;
@@ -80,7 +89,7 @@ function showChoices(items) {
     token.textContent = placeholder;
     group.append(token, mode, replacement);
     privacyChoices.append(group);
-    choices.set(placeholder, { mode, replacement });
+    choices.set(placeholder, { mode, replacement, internalResults });
   }
   refreshPreview();
 }
