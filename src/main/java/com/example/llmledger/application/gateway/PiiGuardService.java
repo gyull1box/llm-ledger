@@ -5,21 +5,29 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import reactor.core.publisher.Flux;
 
 public final class PiiGuardService {
     private static final SecretKeySpec APPROVAL_KEY = approvalKey();
+    private static final long APPROVAL_TTL_SECONDS = 300;
+    private static final Pattern APPROVAL_FORMAT = Pattern.compile("([0-9]{1,12})\\.[a-f0-9]{64}");
 
     private PiiGuardService() {}
 
-    public static Review review(UUID userId, UUID requestId, String action, ChatInput input) {
+    public static Review review(UUID userId, UUID requestId, String action, ChatInput input, String suppliedApproval) {
+        return review(userId, requestId, action, input, suppliedApproval, Instant.now());
+    }
+
+    static Review review(UUID userId, UUID requestId, String action, ChatInput input, String suppliedApproval, Instant now) {
         try (var session = new PiiMaskingSession(input)) {
             if (!session.hasSensitiveData()) {
                 return null;
@@ -31,6 +39,11 @@ public final class PiiGuardService {
                 material.append(turn.role()).append(':').append(turn.content().length()).append(':')
                     .append(turn.content());
             }
+            String approvalMaterial = material.toString();
+            if (validApproval(suppliedApproval, approvalMaterial, now.getEpochSecond())) {
+                return null;
+            }
+            long expiresAt = now.getEpochSecond() + APPROVAL_TTL_SECONDS;
             var suggestions = new ArrayList<String>();
             if (session.hasType("NAME") || session.hasType("PHONE") || session.hasType("EMAIL")) {
                 suggestions.add("같은 고객의 기록을 묶어야 한다면 일관된 고객 가명을 사용하세요.");
@@ -45,7 +58,8 @@ public final class PiiGuardService {
                 suggestions.add("서류를 검토할 때는 회사·학교의 실명이나 출생연도와 지역 조합 대신 산업군, 학력 수준, 직무와 성과를 제공하세요.");
             }
             var items = session.placeholders().stream().map(PiiGuardService::reviewItem).toList();
-            return new Review(approvalId(material.toString()), masked, suggestions, items);
+            return new Review(approvalId(approvalMaterial, expiresAt), Instant.ofEpochSecond(expiresAt),
+                masked, suggestions, items);
         }
     }
 
@@ -55,11 +69,26 @@ public final class PiiGuardService {
         return new SecretKeySpec(key, "HmacSHA256");
     }
 
-    private static String approvalId(String material) {
+    private static boolean validApproval(String suppliedApproval, String material, long now) {
+        if (suppliedApproval == null) {
+            return false;
+        }
+        var match = APPROVAL_FORMAT.matcher(suppliedApproval);
+        if (!match.matches()) {
+            return false;
+        }
+        long expiry = Long.parseLong(match.group(1));
+        return expiry > now && expiry <= now + APPROVAL_TTL_SECONDS && MessageDigest.isEqual(
+            approvalId(material, expiry).getBytes(StandardCharsets.US_ASCII),
+            suppliedApproval.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static String approvalId(String material, long expiresAt) {
         try {
             var mac = Mac.getInstance("HmacSHA256");
             mac.init(APPROVAL_KEY);
-            return HexFormat.of().formatHex(mac.doFinal(material.getBytes(StandardCharsets.UTF_8)));
+            byte[] signed = mac.doFinal((expiresAt + "\n" + material).getBytes(StandardCharsets.UTF_8));
+            return expiresAt + "." + HexFormat.of().formatHex(signed);
         } catch (GeneralSecurityException error) {
             throw new IllegalStateException("HmacSHA256 unavailable", error);
         }
@@ -95,7 +124,8 @@ public final class PiiGuardService {
         }
     }
 
-    public record Review(String approvalId, ChatInput maskedInput, List<String> suggestions, List<ReviewItem> items) {
+    public record Review(String approvalId, Instant expiresAt, ChatInput maskedInput, List<String> suggestions,
+                         List<ReviewItem> items) {
         public Review {
             suggestions = List.copyOf(suggestions);
             items = List.copyOf(items);

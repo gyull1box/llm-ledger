@@ -155,10 +155,9 @@ public final class StreamingController {
 
     private static void requirePrivacyApproval(UUID userId, UUID requestId, String action, ChatInput input,
                                                String approvalId) {
-        var review = PiiGuardService.review(userId, requestId, action, input);
-        if (review != null && (approvalId == null || !MessageDigest.isEqual(
-                review.approvalId().getBytes(StandardCharsets.UTF_8), approvalId.getBytes(StandardCharsets.UTF_8)))) {
-            throw new PrivacyApprovalRequired(review);
+        var review = PiiGuardService.review(userId, requestId, action, input, approvalId);
+        if (review != null) {
+            throw new PrivacyApprovalRequired(review, approvalId != null);
         }
     }
 
@@ -167,7 +166,9 @@ public final class StreamingController {
         return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED).contentType(MediaType.APPLICATION_JSON)
             .cacheControl(org.springframework.http.CacheControl.noStore())
             .body(new PrivacyResponse("privacy_approval_required",
-                "민감정보를 아래와 같이 가명으로 바꿔 처리할까요?",
+                error.previousApproval
+                    ? "이전 승인을 사용할 수 없습니다. 새 미리보기를 확인해 주세요."
+                    : "민감정보를 아래와 같이 가명으로 바꿔 처리할까요?",
                 error.review, List.of(
                     new PrivacyOption("APPROVE_MASKED", "가명 처리 후 실행"),
                     new PrivacyOption("EDIT_MASKED", "가명본 편집"),
@@ -222,9 +223,11 @@ public final class StreamingController {
 
     private static final class PrivacyApprovalRequired extends RuntimeException {
         private final PiiGuardService.Review review;
+        private final boolean previousApproval;
 
-        private PrivacyApprovalRequired(PiiGuardService.Review review) {
+        private PrivacyApprovalRequired(PiiGuardService.Review review, boolean previousApproval) {
             this.review = review;
+            this.previousApproval = previousApproval;
         }
     }
     public record CompletionRequest(String model, List<ChatInput.Turn> messages,
