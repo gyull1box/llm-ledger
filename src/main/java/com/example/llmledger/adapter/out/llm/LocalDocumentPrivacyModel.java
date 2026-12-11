@@ -10,6 +10,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.ollama.OllamaChatModel;
 import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -25,18 +26,26 @@ public final class LocalDocumentPrivacyModel {
         기존 <...> 토큰, 숫자가 포함된 구간, 경력 연차, 날짜, 금액, 성과 지표, 직무, 기술 스택,
         사용자 요청 문구는 후보에 포함하지 않는다. 식별 가능한 가장 짧은 구간만 복사한다.
         후보가 없으면 {"candidates":[]}를 출력한다.
+        예시 입력은 "서류를 검토해줘. 은하데이터에서 5년 일했고 매출이 12% 늘었다. 연락처 <PHONE_1>."이다.
+        예시 정답은 {"candidates":[{"text":"은하데이터","kind":"COMPANY"}]}이다.
+        현재 입력에서 조사 없이 고유명사만 복사하고 이미 가린 연락처는 건너뛴다.
         """;
     private final JsonMapper json = JsonMapper.builder().build();
     private final OllamaChatModel model;
     private final OllamaChatOptions options;
 
+    @Autowired
     public LocalDocumentPrivacyModel(@Value("${gateway.privacy.document-model:qwen2.5:7b}") String modelName) {
+        this(modelName, OllamaApi.builder().baseUrl("http://127.0.0.1:11434").build());
+    }
+
+    LocalDocumentPrivacyModel(String modelName, OllamaApi localApi) {
         if (!modelName.matches("[A-Za-z0-9_.:-]+") || modelName.toLowerCase(Locale.ROOT).contains("cloud")) {
             throw new IllegalArgumentException("Document privacy requires a local Ollama model name");
         }
         options = OllamaChatOptions.builder().model(modelName).temperature(0.0).numPredict(2048).format("json").build();
         model = OllamaChatModel.builder()
-            .ollamaApi(OllamaApi.builder().baseUrl("http://127.0.0.1:11434").build())
+            .ollamaApi(localApi)
             .options(options).build();
     }
 

@@ -24,10 +24,12 @@ public final class DocumentPrivacy {
         }
         var categories = new LinkedHashMap<String, Kind>();
         for (var candidate : candidates) {
-            if (candidate == null || candidate.kind() == null || candidate.text() == null
-                    || !candidate.text().equals(candidate.text().strip())
-                    || !SAFE_CANDIDATE.matcher(candidate.text()).matches()) {
+            if (candidate == null || candidate.kind() == null || candidate.text() == null) {
                 throw new IllegalArgumentException("Invalid privacy candidate");
+            }
+            if (!candidate.text().equals(candidate.text().strip())
+                    || !SAFE_CANDIDATE.matcher(candidate.text()).matches()) {
+                continue;
             }
             var existing = categories.putIfAbsent(candidate.text(), candidate.kind());
             if (existing != null && existing != candidate.kind()) {

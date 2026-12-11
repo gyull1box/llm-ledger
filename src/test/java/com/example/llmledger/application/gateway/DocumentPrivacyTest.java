@@ -27,8 +27,8 @@ class DocumentPrivacyTest {
     }
 
     @Test
-    void rejectsNumericAndConflictingSuggestions() {
-        assertThrows(IllegalArgumentException.class, () ->
+    void ignoresNumericSuggestionsAndRejectsConflicts() {
+        assertEquals("매출 120억원",
             DocumentPrivacy.apply("매출 120억원", List.of(new Candidate("120억원", Kind.RARE_DETAIL))));
         assertThrows(IllegalArgumentException.class, () -> DocumentPrivacy.apply("한빛", List.of(
             new Candidate("한빛", Kind.COMPANY), new Candidate("한빛", Kind.SCHOOL))));
