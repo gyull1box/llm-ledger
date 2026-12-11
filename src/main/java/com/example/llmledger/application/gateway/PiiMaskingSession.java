@@ -84,16 +84,6 @@ final class PiiMaskingSession implements AutoCloseable {
         return List.copyOf(originals.keySet());
     }
 
-    String restoreText(String text) {
-        return PiiDetector.PLACEHOLDER.matcher(text).replaceAll(match ->
-            Matcher.quoteReplacement(restoreForRescan(match.group())));
-    }
-
-    private String restoreForRescan(String token) {
-        return token.startsWith("<ADDRESS_") || token.startsWith("<ID_") || token.startsWith("<LINK_")
-            ? token : originals.getOrDefault(token, token);
-    }
-
     Flux<String> restore(Flux<String> upstream) {
         if (!hasSensitiveData()) {
             return upstream;

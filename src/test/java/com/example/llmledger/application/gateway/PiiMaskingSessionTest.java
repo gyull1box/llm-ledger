@@ -28,7 +28,6 @@ class PiiMaskingSessionTest {
                 SNS 계정: <LINK_2>
                 거래일: 2026-12-11, 처리 건수: 18
                 """, session.maskedInput().messages().getFirst().content());
-            assertEquals("<ADDRESS_1> <ID_1> <LINK_1>", session.restoreText("<ADDRESS_1> <ID_1> <LINK_1>"));
             StepVerifier.create(session.restore(Flux.just("<LI", "NK_1>")))
                 .expectNext("<LINK_1>").expectComplete().verify(Duration.ofSeconds(5));
         }
@@ -77,7 +76,8 @@ class PiiMaskingSessionTest {
         try (var session = new PiiMaskingSession(input)) {
             assertEquals("<PHONE_1> <PHONE_2> <RRN_1> <ACCOUNT_1> <EMAIL_1> <API_KEY_1>",
                 session.maskedInput().messages().getFirst().content());
-            assertEquals("<PHONE_1> 010-1234-5678", session.restoreText("<PHONE_1> <PHONE_2>"));
+            StepVerifier.create(session.restore(Flux.just("<PHONE_1> <PHONE_2>")))
+                .expectNext("<PHONE_1> 010-1234-5678").expectComplete().verify(Duration.ofSeconds(5));
         }
     }
 

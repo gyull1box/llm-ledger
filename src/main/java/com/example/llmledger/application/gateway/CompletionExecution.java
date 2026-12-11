@@ -78,8 +78,9 @@ public final class CompletionExecution {
             if (id == Id.OPT_1_MODEL_AND_PROMPT) {
                 throw new InvalidSelection("This quote does not contain a model downgrade");
             }
-            return legacy(command, optimized ? approvedPrompt(command.input(), quote, quote.structuredOptimizedPrompt()) : command.input(),
-                optimized ? quote.optimizedMaxTokens() : command.maxTokens(), decision);
+            var prompt = optimized ? ChatInput.text(quote.structuredOptimizedPrompt()) : command.input();
+            var run = legacy(command, prompt, optimized ? quote.optimizedMaxTokens() : command.maxTokens(), decision);
+            return restoreOptimizedOutput(command, quote, optimized, run);
         }
 
         var option = find(quote, id);
@@ -88,8 +89,9 @@ public final class CompletionExecution {
         }
         long originalHold = find(quote, Id.OPT_3_ORIGINAL).plan().estimatedCredits();
         long savings = Math.max(0, originalHold - option.plan().estimatedCredits());
-        var prompt = optimized ? approvedPrompt(command.input(), quote, option.plan().prompt()) : command.input();
-        return metered(command, option.plan(), prompt, quote.pricingVersion(), savings, decision);
+        var prompt = optimized ? ChatInput.text(option.plan().prompt()) : command.input();
+        var run = metered(command, option.plan(), prompt, quote.pricingVersion(), savings, decision);
+        return restoreOptimizedOutput(command, quote, optimized, run);
     }
 
     private static boolean matchesPrompt(ChatInput input, PromptQuote quote) {
@@ -100,13 +102,13 @@ public final class CompletionExecution {
             && quote.originalPromptFingerprint().equals(PiiGuardService.fingerprint(input.messages().getFirst().content()));
     }
 
-    private static ChatInput approvedPrompt(ChatInput original, PromptQuote quote, String selected) {
-        if (quote.originalPromptFingerprint() == null) {
-            return ChatInput.text(selected);
+    private static Run restoreOptimizedOutput(Command command, PromptQuote quote, boolean optimized, Run run) {
+        if (!optimized || quote.originalPromptFingerprint() == null) {
+            return run;
         }
-        try (var session = new PiiMaskingSession(original)) {
-            return ChatInput.text(session.restoreText(selected));
-        }
+        var restored = Flux.using(() -> new PiiMaskingSession(command.input()),
+            session -> session.restore(run.output()), PiiMaskingSession::close);
+        return new Run(run.model(), restored);
     }
 
     private static RoutingOption find(PromptQuote quote, Id id) {

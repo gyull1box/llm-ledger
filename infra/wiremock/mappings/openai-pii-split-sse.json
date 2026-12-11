@@ -24,7 +24,13 @@
         }
       },
       {
-        "doesNotMatch": ".*(010-1234-5678|pii-test@example\\.com).*"
+        "matchesJsonPath": {
+          "expression": "$.messages[0].content",
+          "contains": "<NAME_1>"
+        }
+      },
+      {
+        "doesNotMatch": "(?s).*(홍길동|010-1234-5678|pii-test@example\\.com).*"
       }
     ]
   },
@@ -33,6 +39,6 @@
     "headers": {
       "Content-Type": "text/event-stream"
     },
-    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"연락처는 <PHO\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"NE_1> 및 <EMA\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"IL_1> 입니다.\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n"
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"<NA\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"ME_1>의 연락처는 <PHO\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"NE_1> 및 <EMA\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"IL_1> 입니다.\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\ndata: [DONE]\n\n"
   }
 }
