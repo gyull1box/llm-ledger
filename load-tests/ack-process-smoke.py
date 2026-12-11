@@ -16,7 +16,6 @@ OTHER = str(uuid.uuid4())
 TOKEN = "A" * 43
 OTHER_TOKEN = "B" * 43
 WAIT_SECONDS = 5
-STARTING_CREDITS = 10_000
 URL = "http://127.0.0.1:8080"
 
 
@@ -322,17 +321,21 @@ def main():
     parser.add_argument("--verify-outage", action="store_true",
                         help="Interrupt PostgreSQL and Redis in the isolated test Compose project.")
     parser.add_argument("--verify-privacy-browser", action="store_true",
-                        help="Verify privacy approval and the resulting charge through Chromium.")
+                        help="Run only the Chromium privacy approval and billing scenario.")
     options = parser.parse_args()
+    starting_credits = 10000 if options.verify_privacy_browser else 2000
     subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-v", "ON_ERROR_STOP=1",
         "-U", "gateway", "-d", "gateway", "-c",
         f"INSERT INTO user_credits(user_id, balance_credits) VALUES "
-        f"('{ACCOUNT}', {STARTING_CREDITS}), ('{OTHER}', {STARTING_CREDITS})"],
+        f"('{ACCOUNT}', {starting_credits}), ('{OTHER}', {starting_credits})"],
         check=True)
     with open("build/ack-process-gateway.log", "w+") as log:
         app = None
         try:
             app = start(log)
+            if options.verify_privacy_browser:
+                exercise_privacy_browser()
+                return
             normal_id = str(uuid.uuid4())
             with event_stream(normal_id) as stream:
                 chunks = list(events(stream))
@@ -376,7 +379,7 @@ def main():
             with request(f"/v1/credits/{ACCOUNT}") as response:
                 credits = json.load(response)
             assert credits["settlement"]["requests"] == 3, credits
-            assert credits["balanceCredits"] == STARTING_CREDITS - normal["settledCredits"] - boundary_record["settledCredits"] - recovered["settledCredits"], credits
+            assert credits["balanceCredits"] == starting_credits - normal["settledCredits"] - boundary_record["settledCredits"] - recovered["settledCredits"], credits
             print("HTTP SSE: disconnected stream recovered after JVM kill/restart without additional charge", flush=True)
             expected = {normal_id: normal, boundary_id: boundary_record, recovered_id: recovered}
             if options.verify_outage:
@@ -386,8 +389,6 @@ def main():
             assert_ledger_views(expected)
             if options.verify_outage:
                 exercise_sample_alert()
-            if options.verify_privacy_browser:
-                exercise_privacy_browser()
         except BaseException:
             log.flush()
             log.seek(0)

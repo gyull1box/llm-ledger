@@ -60,10 +60,15 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/privacy-browser"
           "$RUNNER_TEMP/privacy-browser/bin/python" -m pip install playwright==1.58.0
           "$RUNNER_TEMP/privacy-browser/bin/python" -m playwright install --with-deps --only-shell chromium
-      - name: Verify SSE, browser approval, and ledger recovery
+      - name: Verify browser approval and billing
         run: |
           docker compose up -d --wait postgres redis wiremock
-          "$RUNNER_TEMP/privacy-browser/bin/python" load-tests/ack-process-smoke.py --verify-outage --verify-privacy-browser
+          "$RUNNER_TEMP/privacy-browser/bin/python" load-tests/ack-process-smoke.py --verify-privacy-browser
+      - name: Verify SSE, ledger views, and database recovery
+        if: ${{ !cancelled() }}
+        run: |
+          docker compose up -d --wait postgres redis wiremock
+          python3 load-tests/ack-process-smoke.py --verify-outage
       - name: Stop validation containers
         if: always()
         run: docker compose down --volumes
