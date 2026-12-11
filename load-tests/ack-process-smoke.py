@@ -199,7 +199,7 @@ def exercise_outbox_metrics():
     print("Queue metrics: outbox depth reflected a deferred entry and drained to zero", flush=True)
 
 
-def exercise_database_outage(expected_charge):
+def exercise_database_outage():
     request_id = str(uuid.uuid4())
     with event_stream(request_id) as stream:
         terminal = list(events(stream))[-1]
@@ -222,6 +222,10 @@ def exercise_database_outage(expected_charge):
         await_metric("settlement.dlq.pending", 1)
         await_metric("settlement.alert.active", 1, "condition:DEAD_LETTERS")
         assert redis("HGET", journal, "state") == "SETTLED"
+        assert redis("HGET", journal, "outcome") == "COMPLETED"
+        expected_charge = int(redis("HGET", journal, "charged"))
+        expected_tokens = int(redis("HGET", journal, "tokens"))
+        assert 0 < expected_charge <= held_state["heldCredits"] and expected_tokens > 0
         assert int(redis("GET", balance_key)) == balance_before - expected_charge
         print(f"Database outage: DLQ isolated one finalized charge after {time.monotonic() - accepted_at:.2f}s", flush=True)
     finally:
@@ -229,6 +233,7 @@ def exercise_database_outage(expected_charge):
     restored_at = time.monotonic()
     recorded = await_record(request_id, reconnect_grace=5)
     assert recorded["outcome"] == "COMPLETED" and recorded["settledCredits"] == expected_charge, recorded
+    assert recorded["streamedTokens"] == expected_tokens, recorded
     deadline = time.monotonic() + 10
     while int(redis("XLEN", "settlement:dlq")):
         if time.monotonic() >= deadline:
@@ -444,7 +449,7 @@ def main():
             expected = {normal_id: normal, boundary_id: boundary_record, recovered_id: recovered}
             if options.verify_outage:
                 exercise_outbox_metrics()
-                outage_id, outage = exercise_database_outage(normal["settledCredits"])
+                outage_id, outage = exercise_database_outage()
                 expected[outage_id] = outage
             assert_ledger_views(expected)
             if options.verify_outage:
