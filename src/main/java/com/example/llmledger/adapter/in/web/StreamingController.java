@@ -103,11 +103,11 @@ public final class StreamingController {
             : hash(json.writeValueAsString(request));
         String hash = clientAck ? hash("client-ack\n" + originalHash) : originalHash;
         var input = new ChatInput(request.messages());
+        boolean cache = !Boolean.FALSE.equals(request.cache());
         String privacyAction = json.writeValueAsString(new PrivacyAction(request.model(), request.maxTokens(),
-            request.stream(), clientAck, request.quoteId(), request.selectedOptionId(), request.acceptOptimization()));
+            request.stream(), clientAck, cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization()));
         requirePrivacyApproval(userId, requestId, privacyAction, input,
             exchange.getRequest().getHeaders().getFirst("X-Privacy-Approval"));
-        boolean cache = !Boolean.FALSE.equals(request.cache());
         var command = new CompletionExecution.Command(requestId, userId, hash, request.model(), input,
             request.maxTokens(), cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization());
         var run = execution == null
@@ -156,7 +156,8 @@ public final class StreamingController {
     private static void requirePrivacyApproval(UUID userId, UUID requestId, String action, ChatInput input,
                                                String approvalId) {
         var review = PiiGuardService.review(userId, requestId, action, input);
-        if (review != null && !review.approvalId().equals(approvalId)) {
+        if (review != null && (approvalId == null || !MessageDigest.isEqual(
+                review.approvalId().getBytes(StandardCharsets.UTF_8), approvalId.getBytes(StandardCharsets.UTF_8)))) {
             throw new PrivacyApprovalRequired(review);
         }
     }
@@ -212,7 +213,7 @@ public final class StreamingController {
             this(prompt, maxTokens, null);
         }
     }
-    private record PrivacyAction(String model, int maxTokens, boolean stream, boolean clientAck,
+    private record PrivacyAction(String model, int maxTokens, boolean stream, boolean clientAck, boolean cache,
                                  UUID quoteId, Id optionId, Boolean acceptOptimization) {}
     public record PrivacyResponse(String code, String message, PiiGuardService.Review review,
                                   List<PrivacyOption> options) {}

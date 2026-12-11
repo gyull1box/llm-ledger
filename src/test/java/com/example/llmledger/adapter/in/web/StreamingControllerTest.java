@@ -64,6 +64,9 @@ class StreamingControllerTest {
         completion(client, userId, UUID.randomUUID().toString(), request)
             .header("X-Privacy-Approval", review.review().approvalId())
             .exchange().expectStatus().isEqualTo(428);
+        completion(client, userId, requestId, request.replace("홍길동", "김철수"))
+            .header("X-Privacy-Approval", review.review().approvalId())
+            .exchange().expectStatus().isEqualTo(428);
         completion(client, userId, requestId, request)
             .header("X-Privacy-Approval", review.review().approvalId())
             .exchange().expectStatus().isEqualTo(402);

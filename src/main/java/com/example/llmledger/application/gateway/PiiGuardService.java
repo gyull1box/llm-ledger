@@ -3,14 +3,20 @@ package com.example.llmledger.application.gateway;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import reactor.core.publisher.Flux;
 
 public final class PiiGuardService {
+    private static final SecretKeySpec APPROVAL_KEY = approvalKey();
+
     private PiiGuardService() {}
 
     public static Review review(UUID userId, UUID requestId, String action, ChatInput input) {
@@ -21,7 +27,7 @@ public final class PiiGuardService {
             var masked = session.maskedInput();
             var material = new StringBuilder().append(userId).append('\n').append(requestId)
                 .append('\n').append(action).append('\n');
-            for (var turn : masked.messages()) {
+            for (var turn : input.messages()) {
                 material.append(turn.role()).append(':').append(turn.content().length()).append(':')
                     .append(turn.content());
             }
@@ -38,7 +44,23 @@ public final class PiiGuardService {
             if (session.hasType("ORG") || session.hasType("QUASI")) {
                 suggestions.add("서류를 검토할 때는 회사·학교의 실명이나 출생연도와 지역 조합 대신 산업군, 학력 수준, 직무와 성과를 제공하세요.");
             }
-            return new Review(fingerprint(material.toString()), masked, suggestions);
+            return new Review(approvalId(material.toString()), masked, suggestions);
+        }
+    }
+
+    private static SecretKeySpec approvalKey() {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return new SecretKeySpec(key, "HmacSHA256");
+    }
+
+    private static String approvalId(String material) {
+        try {
+            var mac = Mac.getInstance("HmacSHA256");
+            mac.init(APPROVAL_KEY);
+            return HexFormat.of().formatHex(mac.doFinal(material.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException("HmacSHA256 unavailable", error);
         }
     }
 
