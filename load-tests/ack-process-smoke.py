@@ -276,9 +276,9 @@ def exercise_privacy_browser():
 
     path = f"/v1/credits/{ACCOUNT}"
     before = get_json(path)["balanceCredits"]
-    prompt = "고객명: 홍길동, 연락처 010-1234-5678, 계좌 123-45-678901, 결제액 125,000원을 요약해 줘."
-    edited_prompt = "고객명: [제외], 연락처 회신 완료, 계좌 내부 대조 결과 일치, 결제액 125,000원을 요약해 줘."
-    masked_prompt = "고객명: <NAME_1>, 연락처 <PHONE_1>, 계좌 <ACCOUNT_1>, 결제액 125,000원을 요약해 줘."
+    prompt = "고객명: 홍길동, 연락처: 01012345678, 계좌 123-45-678901, 결제액 125,000원을 요약해 줘."
+    edited_prompt = "고객명: [제외], 연락처: 회신 완료, 계좌 내부 대조 결과 일치, 결제액 125,000원을 요약해 줘."
+    masked_prompt = "고객명: <NAME_1>, 연락처: <PHONE_1>, 계좌 <ACCOUNT_1>, 결제액 125,000원을 요약해 줘."
     mock_answer = re.compile(r"^Hello from (?:primary|fallback)-mock$")
 
     def is_completion(response):

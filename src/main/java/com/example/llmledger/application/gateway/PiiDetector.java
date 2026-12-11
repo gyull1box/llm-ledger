@@ -18,6 +18,10 @@ final class PiiDetector {
         + "|(?<EMAIL>(?<![A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-])[A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-]{1,64}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)"
         + "|(?<PHONE>(?<!\\d)010-\\d{4}-\\d{4}(?!\\d))"
         + "|(?<RRN>(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d))"
+        + "|" + FIELD_START + "(?:연락처|휴대전화(?:[ \\t]*번호)?|휴대폰(?:[ \\t]*번호)?|전화번호)"
+        + FIELD_SEPARATOR + "(?<LABELEDPHONE>010(?:\\d{8}|[ \\t]+\\d{4}[ \\t]+\\d{4}))(?!\\d)"
+        + "|" + FIELD_START + "(?:주민등록번호|주민번호)" + FIELD_SEPARATOR
+        + "(?<LABELEDRRN>\\d{6}[1-8]\\d{6})(?!\\d)"
         + "|(?<ACCOUNT>(?<!\\d)(?!(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])(?![\\d-]))"
         + "\\d{2,6}-\\d{2,6}-\\d{2,8}(?:-\\d{1,6})?(?!\\d))"
         + "|" + NAME_CONTEXT + "(?<NAME>[가-힣]{2,5})(?![\\p{L}\\p{N}_])"
@@ -38,7 +42,7 @@ final class PiiDetector {
 
     // Java regex named groups do not permit underscores.
     static final String[] TYPES = {"APIKEY", "EMAIL", "PHONE", "RRN", "ACCOUNT", "NAME", "ORG",
-        "QUASI", "QUASIRESIDENCE", "INITIAL", "ID", "LINK", "ADDRESS"};
+        "QUASI", "QUASIRESIDENCE", "INITIAL", "ID", "LINK", "ADDRESS", "LABELEDPHONE", "LABELEDRRN"};
 
     private PiiDetector() {}
 }

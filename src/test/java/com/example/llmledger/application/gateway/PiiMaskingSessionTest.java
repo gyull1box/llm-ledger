@@ -10,6 +10,24 @@ import reactor.test.StepVerifier;
 
 class PiiMaskingSessionTest {
     @Test
+    void masksCompactLabeledIdentifiersWithoutChangingUnlabeledNumbers() {
+        String input = """
+            휴대전화 번호: 01012345678, 대체 전화번호: 010 0000 0000
+            주민등록번호: 9010101234567
+            주문번호: 01012345678, 거래번호: 9010101234567
+            처리 건수: 18, 결제액: 125,000원
+            """;
+        try (var session = new PiiMaskingSession(ChatInput.text(input))) {
+            assertEquals("""
+                휴대전화 번호: <PHONE_1>, 대체 전화번호: <PHONE_2>
+                주민등록번호: <RRN_1>
+                주문번호: 01012345678, 거래번호: 9010101234567
+                처리 건수: 18, 결제액: 125,000원
+                """, session.maskedInput().messages().getFirst().content());
+        }
+    }
+
+    @Test
     void masksLabeledDocumentFieldsAndPreservesOtherNumericValues() {
         String text = """
             배송 주소: 서울 강남구 가상로 18 402호, 결제액: 125,000원

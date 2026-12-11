@@ -33,6 +33,8 @@ final class PiiMaskingSession implements AutoCloseable {
                 String value = hit.group(type);
                 String prefix = switch (type) {
                     case "APIKEY" -> "API_KEY";
+                    case "LABELEDPHONE" -> "PHONE";
+                    case "LABELEDRRN" -> "RRN";
                     case "QUASIRESIDENCE", "INITIAL" -> "QUASI";
                     default -> type;
                 };
