@@ -48,6 +48,14 @@ Invoke-RestMethod http://127.0.0.1:11434/api/tags
 
 화면에서 크레딧이 부족하다고 나오면 테스트 계정의 기존 잔액을 확인한다. 문서 검토에서 `503`이 나오면 Ollama가 실행 중인지, 모델 목록에 설정한 모델이 있는지 확인한다.
 
+설치한 기본 모델로 이름·연락처의 치환과 금액·날짜·성과 지표 보존을 확인하려면, 프로젝트 폴더에서 합성 데이터 검증을 실행한다.
+
+```powershell
+$env:RUN_OLLAMA_PRIVACY_EVALUATION = 'true'
+.\gradlew.bat test --tests '*LocalDocumentPrivacyEvaluationTest' --rerun-tasks
+Remove-Item Env:RUN_OLLAMA_PRIVACY_EVALUATION
+```
+
 ## 해결하는 문제
 
 - 불필요한 인사말, 중복된 배경, 모호한 분량 지시가 입력 토큰을 늘리고 재질문을 유발한다.

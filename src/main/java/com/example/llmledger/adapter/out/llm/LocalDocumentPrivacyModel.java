@@ -30,6 +30,28 @@ public final class LocalDocumentPrivacyModel {
         예시 정답은 {"candidates":[{"text":"은하데이터","kind":"COMPANY"}]}이다.
         현재 입력에서 조사 없이 고유명사만 복사하고 이미 가린 연락처는 건너뛴다.
         """;
+    private static final String OUTPUT_SCHEMA = """
+        {
+          "type": "object",
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {"type": "string", "minLength": 2, "maxLength": 100},
+                  "kind": {"type": "string", "enum": ["PERSON", "COMPANY", "SCHOOL", "PROJECT", "LOCATION", "RARE_DETAIL"]}
+                },
+                "required": ["text", "kind"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["candidates"],
+          "additionalProperties": false
+        }
+        """;
     private final JsonMapper json = JsonMapper.builder().build();
     private final OllamaChatModel model;
     private final OllamaChatOptions options;
@@ -43,7 +65,8 @@ public final class LocalDocumentPrivacyModel {
         if (!modelName.matches("[A-Za-z0-9_.:-]+") || modelName.toLowerCase(Locale.ROOT).contains("cloud")) {
             throw new IllegalArgumentException("Document privacy requires a local Ollama model name");
         }
-        options = OllamaChatOptions.builder().model(modelName).temperature(0.0).numPredict(2048).format("json").build();
+        options = OllamaChatOptions.builder().model(modelName).temperature(0.0).numPredict(2048)
+            .outputSchema(OUTPUT_SCHEMA).build();
         model = OllamaChatModel.builder()
             .ollamaApi(localApi)
             .options(options).build();

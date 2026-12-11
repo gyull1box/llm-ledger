@@ -46,6 +46,7 @@ class LocalDocumentPrivacyHttpTest {
         var payload = JSON.readTree(received.get());
         assertEquals("qwen2.5:7b", payload.path("model").asString());
         assertTrue(payload.path("stream").asBoolean());
+        assertEquals("candidates", payload.path("format").path("required").get(0).asString());
         assertEquals("한빛소프트에서 7년 일했고, 18% 성장했다. <PHONE_1> <API_KEY_1>",
             payload.path("messages").get(1).path("content").asString());
         assertFalse(received.get().contains("010-1234-5678"));
