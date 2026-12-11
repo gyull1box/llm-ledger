@@ -1,5 +1,7 @@
 package com.example.llmledger.adapter.in.web;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import com.example.llmledger.application.port.CreditReservations;
 import com.example.llmledger.application.gateway.Gateway;
 import com.example.llmledger.adapter.out.llm.SpringAiModels;
@@ -16,7 +18,7 @@ import reactor.core.publisher.Mono;
 
 class StreamingControllerTest {
     @Test
-    void respondsWithPaymentRequiredBeforeSseIsCommitted() {
+    void checksPrivacyAndCreditsBeforeSseIsCommitted() {
         var reservations = new CreditReservations() {
             @Override
             public Mono<Decision> reserve(Hold hold) {
@@ -45,5 +47,52 @@ class StreamingControllerTest {
                 {"model":"gateway","messages":[{"role":"user","content":"hello"}],"max_tokens":800,"stream":true}
                 """)
             .exchange().expectStatus().isEqualTo(402);
+
+        String requestId = UUID.randomUUID().toString();
+        String userId = UUID.randomUUID().toString();
+        String request = """
+            {"model":"gateway","messages":[{"role":"user","content":"고객명: 홍길동, 결제 125000원, 날짜 2026-12-11"}],"max_tokens":800,"stream":true}
+            """;
+        var review = completion(client, userId, requestId, request)
+            .exchange().expectStatus().isEqualTo(428)
+            .expectHeader().valueEquals("Cache-Control", "no-store")
+            .expectBody(StreamingController.PrivacyResponse.class).returnResult().getResponseBody();
+        assertEquals("고객명: <NAME_1>, 결제 125000원, 날짜 2026-12-11",
+            review.review().maskedInput().messages().getFirst().content());
+        assertEquals(1, review.review().suggestions().size());
+
+        completion(client, userId, UUID.randomUUID().toString(), request)
+            .header("X-Privacy-Approval", review.review().approvalId())
+            .exchange().expectStatus().isEqualTo(428);
+        completion(client, userId, requestId, request)
+            .header("X-Privacy-Approval", review.review().approvalId())
+            .exchange().expectStatus().isEqualTo(402);
+    }
+
+    @Test
+    void legacyStreamReturnsReviewBeforeInvokingGateway() {
+        var client = WebTestClient.bindToController(new StreamingController(null)).build();
+        var review = client.post().uri("/api/v1/chat/stream")
+            .header("Idempotency-Key", UUID.randomUUID().toString())
+            .header("X-User-Id", UUID.randomUUID().toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .accept(MediaType.TEXT_EVENT_STREAM)
+            .bodyValue("""
+                {"prompt":"연락처 test@example.org, 현황 150건","maxTokens":800}
+                """)
+            .exchange().expectStatus().isEqualTo(428)
+            .expectBody(StreamingController.PrivacyResponse.class).returnResult().getResponseBody();
+        assertEquals("연락처 <EMAIL_1>, 현황 150건",
+            review.review().maskedInput().messages().getFirst().content());
+    }
+
+    private static WebTestClient.RequestHeadersSpec<?> completion(WebTestClient client, String userId, String requestId,
+                                                                  String request) {
+        return client.post().uri("/v1/chat/completions")
+            .header("Idempotency-Key", requestId)
+            .header("X-User-Id", userId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .accept(MediaType.TEXT_EVENT_STREAM)
+            .bodyValue(request);
     }
 }

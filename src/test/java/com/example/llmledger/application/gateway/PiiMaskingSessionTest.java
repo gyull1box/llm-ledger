@@ -10,6 +10,39 @@ import reactor.test.StepVerifier;
 
 class PiiMaskingSessionTest {
     @Test
+    void masksCustomerInProseAndDoesNotRestoreCredentialInOutput() {
+        var input = ChatInput.text("고객 홍길동(901010-1234567, 010-1234-5678)의 결제 125,000원과 `sk-live-9876543210` 오류를 요약해줘.");
+        try (var session = new PiiMaskingSession(input)) {
+            assertEquals("고객 <NAME_1>(<RRN_1>, <PHONE_1>)의 결제 125,000원과 `<API_KEY_1>` 오류를 요약해줘.",
+                session.maskedInput().messages().getFirst().content());
+            StepVerifier.create(session.restore(Flux.just("<API_", "KEY_1> <NAME_1>")))
+                .expectNext("<API_KEY_1> 홍길동").expectComplete().verify(Duration.ofSeconds(5));
+        }
+    }
+
+    @Test
+    void masksKnownEntitiesAndCompoundIdentifiersWhilePreservingMetrics() {
+        String input = """
+            이력서를 검토해줘.
+            지원자명: 홍길동
+            회사명: 가상전자
+            홍길동은 가상전자에서 매출을 18% 늘렸고 경력은 7년입니다.
+            제 이름은 알파벳 K로 시작하고 1995년생 서울 강남구 거주자입니다.
+            94년생 13학번입니다.
+            """;
+        try (var session = new PiiMaskingSession(ChatInput.text(input))) {
+            assertEquals("""
+                이력서를 검토해줘.
+                지원자명: <NAME_1>
+                회사명: <ORG_1>
+                <NAME_1>은 <ORG_1>에서 매출을 18% 늘렸고 경력은 7년입니다.
+                제 이름은 알파벳 <QUASI_1>로 시작하고 <QUASI_2> 거주자입니다.
+                <QUASI_3>입니다.
+                """, session.maskedInput().messages().getFirst().content());
+        }
+    }
+
+    @Test
     void masksFiveFormatsAndDoesNotReuseLiteralPlaceholders() {
         var input = ChatInput.text("<PHONE_1> 010-1234-5678 901010-1234567 123-45-678901 hello@example.org sk-test_key123");
         try (var session = new PiiMaskingSession(input)) {

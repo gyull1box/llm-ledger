@@ -6,6 +6,7 @@ import com.example.llmledger.domain.preflight.RoutingOption.Id;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.example.llmledger.application.gateway.ChatInput;
 import com.example.llmledger.application.gateway.ModelRouter;
+import com.example.llmledger.application.gateway.PiiGuardService;
 import com.example.llmledger.application.gateway.StreamingSettlement.ReservationRejected;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
@@ -62,6 +64,8 @@ public final class StreamingController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "prompt and maxTokens (1-4096) are required");
         }
 
+        requirePrivacyApproval(userId, requestId, "legacy:" + request.maxTokens(),
+            ChatInput.text(request.prompt()), request.privacyApprovalId());
         return httpErrors(gateway.stream(requestId, userId, requestHash(request), request.prompt(), request.maxTokens()))
             .map(text -> ServerSentEvent.builder(text).build());
     }
@@ -99,6 +103,10 @@ public final class StreamingController {
             : hash(json.writeValueAsString(request));
         String hash = clientAck ? hash("client-ack\n" + originalHash) : originalHash;
         var input = new ChatInput(request.messages());
+        String privacyAction = json.writeValueAsString(new PrivacyAction(request.model(), request.maxTokens(),
+            request.stream(), clientAck, request.quoteId(), request.selectedOptionId(), request.acceptOptimization()));
+        requirePrivacyApproval(userId, requestId, privacyAction, input,
+            exchange.getRequest().getHeaders().getFirst("X-Privacy-Approval"));
         boolean cache = !Boolean.FALSE.equals(request.cache());
         var command = new CompletionExecution.Command(requestId, userId, hash, request.model(), input,
             request.maxTokens(), cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization());
@@ -145,6 +153,26 @@ public final class StreamingController {
             || !List.of("system", "user", "assistant").contains(turn.role());
     }
 
+    private static void requirePrivacyApproval(UUID userId, UUID requestId, String action, ChatInput input,
+                                               String approvalId) {
+        var review = PiiGuardService.review(userId, requestId, action, input);
+        if (review != null && !review.approvalId().equals(approvalId)) {
+            throw new PrivacyApprovalRequired(review);
+        }
+    }
+
+    @ExceptionHandler(PrivacyApprovalRequired.class)
+    public ResponseEntity<PrivacyResponse> privacyApprovalRequired(PrivacyApprovalRequired error) {
+        return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED).contentType(MediaType.APPLICATION_JSON)
+            .cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(new PrivacyResponse("privacy_approval_required",
+                "민감정보를 아래와 같이 가명으로 바꿔 처리할까요?",
+                error.review, List.of(
+                    new PrivacyOption("APPROVE_MASKED", "가명 처리 후 실행"),
+                    new PrivacyOption("EDIT", "작업에 필요한 정보만 남겨 수정"),
+                    new PrivacyOption("CANCEL", "실행 취소"))));
+    }
+
     private ServerSentEvent<String> event(Completion completion) {
         return ServerSentEvent.builder(json.writeValueAsString(completion)).build();
     }
@@ -179,7 +207,24 @@ public final class StreamingController {
         }
     }
 
-    public record StreamRequest(String prompt, int maxTokens) {}
+    public record StreamRequest(String prompt, int maxTokens, String privacyApprovalId) {
+        public StreamRequest(String prompt, int maxTokens) {
+            this(prompt, maxTokens, null);
+        }
+    }
+    private record PrivacyAction(String model, int maxTokens, boolean stream, boolean clientAck,
+                                 UUID quoteId, Id optionId, Boolean acceptOptimization) {}
+    public record PrivacyResponse(String code, String message, PiiGuardService.Review review,
+                                  List<PrivacyOption> options) {}
+    public record PrivacyOption(String id, String label) {}
+
+    private static final class PrivacyApprovalRequired extends RuntimeException {
+        private final PiiGuardService.Review review;
+
+        private PrivacyApprovalRequired(PiiGuardService.Review review) {
+            this.review = review;
+        }
+    }
     public record CompletionRequest(String model, List<ChatInput.Turn> messages,
                                     @JsonProperty("max_tokens") int maxTokens, boolean stream, Boolean cache,
                                     UUID quoteId, Id selectedOptionId, Boolean acceptOptimization) {}

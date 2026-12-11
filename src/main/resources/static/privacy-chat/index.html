@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>민감정보 검토 채팅 · LLM Ledger</title>
+  <link rel="stylesheet" href="./chat.css">
+  <script src="./chat.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="brand">LLM Ledger</p>
+      <h1>민감정보 검토 채팅</h1>
+      <p>민감정보가 감지되면 모델 호출 전에 가명 처리 결과를 확인합니다.</p>
+    </header>
+
+    <div class="workspace">
+      <form id="chat">
+        <h2>요청</h2>
+        <label for="user">사용자 ID</label>
+        <input id="user" required placeholder="사용자 UUID" autocomplete="off">
+        <label for="token">프로젝트 토큰 <small>인증이 설정된 경우</small></label>
+        <input id="token" type="password" autocomplete="off">
+        <label for="model">모델</label>
+        <input id="model" required value="gateway">
+        <label for="prompt">메시지</label>
+        <textarea id="prompt" rows="7" maxlength="8192" required
+          placeholder="예: 고객명: 홍길동, 결제액 125,000원의 결제 내역을 요약해 줘."></textarea>
+        <button id="send" type="submit">요청 보내기</button>
+      </form>
+
+      <section id="result" aria-labelledby="result-title">
+        <h2 id="result-title">처리 결과</h2>
+        <p id="status" role="status">요청을 보내면 여기에 결과가 표시됩니다.</p>
+        <div id="review" hidden>
+          <h3>가명 처리 미리보기</h3>
+          <pre id="preview" tabindex="0"></pre>
+          <ul id="suggestions" hidden></ul>
+          <div class="actions">
+            <button id="approve" type="button">가명 처리 후 실행</button>
+            <button id="edit" class="secondary" type="button">메시지 수정</button>
+            <button id="cancel" class="secondary" type="button">취소</button>
+          </div>
+        </div>
+        <pre id="answer" tabindex="0" hidden></pre>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

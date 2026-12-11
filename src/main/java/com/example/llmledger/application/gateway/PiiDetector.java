@@ -3,8 +3,12 @@ package com.example.llmledger.application.gateway;
 import java.util.regex.Pattern;
 
 final class PiiDetector {
-    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY)_[0-9]{1,9}>");
+    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY|NAME|ORG|QUASI)_[0-9]{1,9}>");
     static final int MAX_PLACEHOLDER_LENGTH = 19;
+    private static final String NAME_CONTEXT =
+        "(?<![\\p{L}\\p{N}_])(?:(?:고객명|담당자명|성명|이름|지원자명|추천인명)[ \\t]*[:：=][ \\t]*"
+            + "|(?:고객|지원자|담당자|추천인)[ \\t]+(?=[가-힣]{2,5}[ \\t]*\\([ \\t]*"
+            + "(?:\\d{6}-[1-8]\\d{6}|010-\\d{4}-\\d{4})))";
 
     // Specific formats precede the ambiguous bank account shape.
     static final Pattern SENSITIVE = Pattern.compile(
@@ -12,10 +16,19 @@ final class PiiDetector {
         + "|(?<EMAIL>(?<![A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-])[A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-]{1,64}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)"
         + "|(?<PHONE>(?<!\\d)010-\\d{4}-\\d{4}(?!\\d))"
         + "|(?<RRN>(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d))"
-        + "|(?<ACCOUNT>(?<!\\d)\\d{2,6}-\\d{2,6}-\\d{2,8}(?:-\\d{1,6})?(?!\\d))");
+        + "|(?<ACCOUNT>(?<!\\d)(?!(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])(?![\\d-]))"
+        + "\\d{2,6}-\\d{2,6}-\\d{2,8}(?:-\\d{1,6})?(?!\\d))"
+        + "|" + NAME_CONTEXT + "(?<NAME>[가-힣]{2,5})(?![\\p{L}\\p{N}_])"
+        + "|(?m:^[ \\t]*(?:회사명|직장명|고객사명|학교명|프로젝트명)[ \\t]*[:：=][ \\t]*"
+        + "(?<ORG>[\\p{L}][\\p{L} .·&()_-]{0,78}[\\p{L}])[ \\t]*(?=$))"
+        + "|(?<QUASI>(?<!\\d)(?:19\\d{2}|20\\d{2}|\\d{2})년생[ \\t]+\\d{2}학번(?![\\d]))"
+        + "|(?<QUASIRESIDENCE>(?<!\\d)(?:19\\d{2}|20\\d{2}|\\d{2})년생[ \\t]+"
+        + "[가-힣]{2,8}[ \\t]+[가-힣]{2,8}(?:구|시|군))(?=[ \\t]+거주)"
+        + "|이름(?:은|이)[ \\t]+(?:알파벳|초성)[ \\t]+(?<INITIAL>[A-Za-zㄱ-ㅎ])(?=(?:으)?로[ \\t]+시작)");
 
     // Java regex named groups do not permit underscores.
-    static final String[] TYPES = {"APIKEY", "EMAIL", "PHONE", "RRN", "ACCOUNT"};
+    static final String[] TYPES = {"APIKEY", "EMAIL", "PHONE", "RRN", "ACCOUNT", "NAME", "ORG",
+        "QUASI", "QUASIRESIDENCE", "INITIAL"};
 
     private PiiDetector() {}
 }

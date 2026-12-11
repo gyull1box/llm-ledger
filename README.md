@@ -6,6 +6,12 @@
 
 로컬 환경은 PostgreSQL 16과 pgvector, Redis, WireMock을 사용한다. 외부 계정이나 유료 API 키 없이 실행할 수 있다. 프로세스와 의존성 상태는 각각 `/actuator/health/liveness`와 `/actuator/health`에서 확인한다. [GitHub 저장소](https://github.com/gyull1box/llm-ledger)
 
+## 민감정보 검토 채팅
+
+게이트웨이 실행 후 [민감정보 검토 채팅](http://localhost:8080/privacy-chat/index.html)을 연다. 크레딧 계정의 사용자 UUID를 입력하고, 프로젝트 인증을 사용한다면 토큰도 입력한다.
+
+`고객명: 홍길동, 결제액 125,000원을 요약해 줘.`를 보내면 `고객명: <NAME_1>`과 원래 결제액을 확인할 수 있다. 가명 처리 후 실행을 누르면 결과가 표시된다. 메시지 수정은 편집 상태로 돌아가고, 취소는 모델을 호출하지 않고 검토를 닫는다.
+
 ## 해결하는 문제
 
 - 불필요한 인사말, 중복된 배경, 모호한 분량 지시가 입력 토큰을 늘리고 재질문을 유발한다.

@@ -6,10 +6,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 final class PiiMaskingSession implements AutoCloseable {
+    private record Identifier(String type, String value) {}
+
     private final Map<String, String> originals = new HashMap<>();
     private final StringBuilder pending = new StringBuilder();
     private final ChatInput maskedInput;
@@ -20,14 +23,18 @@ final class PiiMaskingSession implements AutoCloseable {
         input.messages().forEach(turn -> PiiDetector.PLACEHOLDER.matcher(turn.content())
             .results().map(MatchResult::group).forEach(reserved::add));
         Map<String, Integer> sequence = new HashMap<>();
-        Map<String, String> assigned = new HashMap<>();
-        maskedInput = new ChatInput(input.messages().stream().map(turn -> new ChatInput.Turn(turn.role(),
+        Map<Identifier, String> assigned = new HashMap<>();
+        var maskedTurns = input.messages().stream().map(turn -> new ChatInput.Turn(turn.role(),
             PiiDetector.SENSITIVE.matcher(turn.content()).replaceAll(hit -> {
                 String type = java.util.Arrays.stream(PiiDetector.TYPES).filter(name -> hit.group(name) != null)
                     .findFirst().orElseThrow();
-                String value = hit.group();
-                return assigned.computeIfAbsent(value, ignored -> {
-                    String prefix = type.equals("APIKEY") ? "API_KEY" : type;
+                String value = hit.group(type);
+                String prefix = switch (type) {
+                    case "APIKEY" -> "API_KEY";
+                    case "QUASIRESIDENCE", "INITIAL" -> "QUASI";
+                    default -> type;
+                };
+                String replacement = assigned.computeIfAbsent(new Identifier(prefix, value), ignored -> {
                     String token;
                     do {
                         token = "<" + prefix + "_" + sequence.merge(prefix, 1, Integer::sum) + ">";
@@ -35,7 +42,28 @@ final class PiiMaskingSession implements AutoCloseable {
                     originals.put(token, value);
                     return token;
                 });
-            }))).toList());
+                String label = hit.group().substring(0, hit.start(type) - hit.start());
+                return Matcher.quoteReplacement(label + replacement);
+            }))).toList();
+        Map<String, String> knownEntities = new HashMap<>();
+        assigned.forEach((identifier, token) -> {
+            if (identifier.type().equals("NAME") || identifier.type().equals("ORG")) {
+                knownEntities.merge(identifier.value(), token, (first, second) ->
+                    first.startsWith("<NAME_") ? first : second);
+            }
+        });
+        if (knownEntities.isEmpty()) {
+            maskedInput = new ChatInput(maskedTurns);
+            return;
+        }
+        String alternatives = knownEntities.keySet().stream()
+            .sorted(java.util.Comparator.comparingInt(String::length).reversed())
+            .map(Pattern::quote).collect(java.util.stream.Collectors.joining("|"));
+        var repeated = Pattern.compile("(?<![\\p{L}\\p{N}_])(?:" + alternatives + ")"
+            + "(?=(?:에게|으로|에서|은|는|이|가|을|를|의|과|와|도|님)?(?![\\p{L}\\p{N}_]))");
+        maskedInput = new ChatInput(maskedTurns.stream().map(turn -> new ChatInput.Turn(turn.role(),
+            repeated.matcher(turn.content()).replaceAll(hit ->
+                Matcher.quoteReplacement(knownEntities.get(hit.group()))))).toList());
     }
 
     ChatInput maskedInput() {
@@ -44,6 +72,10 @@ final class PiiMaskingSession implements AutoCloseable {
 
     boolean hasSensitiveData() {
         return !originals.isEmpty();
+    }
+
+    boolean hasType(String type) {
+        return originals.keySet().stream().anyMatch(token -> token.startsWith("<" + type + "_"));
     }
 
     String restoreText(String text) {
@@ -78,7 +110,7 @@ final class PiiMaskingSession implements AutoCloseable {
                 pending.append(character);
                 if (character == '>') {
                     String token = pending.toString();
-                    output.append(originals.getOrDefault(token, token));
+                    output.append(token.startsWith("<API_KEY_") ? token : originals.getOrDefault(token, token));
                     pending.setLength(0);
                 } else if (pending.length() >= PiiDetector.MAX_PLACEHOLDER_LENGTH
                         || character != '<' && !isTokenCharacter(character)) {
