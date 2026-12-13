@@ -31,6 +31,10 @@ public final class BalanceReconciliation {
     }
 
     public Mono<Result> reconcile(UUID userId) {
+        return reconcile(userId, false);
+    }
+
+    Mono<Result> reconcile(UUID userId, boolean scheduled) {
         var keys = List.of(RedisCreditReservations.balanceKey(userId), RedisCreditReservations.REVISION,
             RedisCreditReservations.DEADLINES, RedisCreditReservations.LEGACY_DEADLINES,
             RedisCreditReservations.OUTBOX, SettlementDeadLetters.STREAM);
@@ -38,7 +42,15 @@ public final class BalanceReconciliation {
             var values = json.readTree(payload);
             var snapshot = new Snapshot(values.get(0).isNull() ? null : Long.valueOf(values.get(0).asString()),
                 values.get(1).asString(), values.get(2).asBoolean());
-            return database.sql("SELECT balance_credits FROM user_credits WHERE user_id = :user")
+            if (scheduled && (!snapshot.idle() || snapshot.balance() == null)) {
+                return Mono.empty();
+            }
+            return database.sql("""
+                SELECT (account.initial_credits - COALESCE((
+                    SELECT sum(charged_credits) FROM settlement_ledger WHERE user_id = account.user_id
+                ), 0))::bigint AS balance_credits
+                FROM user_credits AS account WHERE account.user_id = :user
+                """)
                 .bind("user", userId)
                 .map((row, metadata) -> row.get("balance_credits", Long.class)).one()
                 .flatMap(expected -> compare(userId, keys, snapshot, expected));
@@ -46,6 +58,9 @@ public final class BalanceReconciliation {
     }
 
     private Mono<Result> compare(UUID userId, List<String> keys, Snapshot snapshot, long expected) {
+        if (expected < 0) {
+            return Mono.error(new IllegalStateException("Ledger charges exceed the initial credits"));
+        }
         if (Objects.equals(snapshot.balance(), expected)) {
             return Mono.just(new Result(null, expected, snapshot.balance(), "MATCHED"));
         }

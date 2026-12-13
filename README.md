@@ -205,7 +205,12 @@ sequenceDiagram
 - **비용 0원 PII 마스킹.** Java 규칙으로 전화번호, 이메일, 주민등록번호, 계좌번호, `sk-…` 유형 키를 탐지한다. 진단에서 `PII_MASKED_WARNING`과 마스킹 미리보기를 제공하고, 모델 호출 전 일치하는 값을 `<PHONE_1>` 등의 플레이스홀더로 바꾼다. 규칙에 등록된 패턴을 탐지 대상으로 삼는다.
 - **청크 경계 복원.** 플레이스홀더가 여러 SSE 청크로 나뉘면 완성될 때까지 접두어를 버퍼링한다. 현재 요청에 발급한 플레이스홀더만 복원하며 완료·취소·오류 때 요청 메모리의 매핑을 폐기한다. 업스트림 사용량은 마스킹 요청과 공급자 응답을 기준으로 계산하고, 복원으로 늘어난 문자열은 별도 토큰으로 청구하지 않는다.
 - **만료 홀딩 회수.** 새 홀딩은 `hold:expirations`에 기록하고, 이전 `billing:deadlines`에 남은 홀딩도 회수한다. 부분 사용량 없이 전액을 반환하면 `EXPIRED_RECLAIMED`를 원장에 기록한다. 사용량 체크포인트가 남아 있으면 기존 부분 정산 경로를 적용한다.
-- **원장 대사 및 선택적 보정.** 관리자 전용 `POST /v1/admin/reconcile/{userId}`는 PostgreSQL 잔액과 Redis 잔액을 대조한다. `GATEWAY_RECONCILIATION_ADMIN_TOKEN_SHA256`에 별도 관리자 Bearer 토큰의 소문자 SHA-256 해시를 설정한다. 토큰은 32바이트 난수를 패딩 없는 Base64URL로 인코딩한 값이다. 기본 동작은 불일치를 `reconciliation_audit_log`에 기록하는 감사다. `GATEWAY_RECONCILIATION_REPAIR_ENABLED=true`로 설정하면 만료 인덱스, 아웃박스와 복구 큐가 모두 비어 있고 Redis 관측 이후 잔액 변경이 없을 때 보정한다.
+- **원장 대사 및 선택적 보정.** 관리자 전용 `POST /v1/admin/reconcile/{userId}`는 PostgreSQL 원장 기준 잔액과 Redis 잔액을 대조한다. `GATEWAY_RECONCILIATION_ADMIN_TOKEN_SHA256`에 별도 관리자 Bearer 토큰의 소문자 SHA-256 해시를 설정한다. 토큰은 32바이트 난수를 패딩 없는 Base64URL로 인코딩한 값이다. 기본 동작은 불일치를 `reconciliation_audit_log`에 기록하는 감사다. `GATEWAY_RECONCILIATION_REPAIR_ENABLED=true`로 설정하면 만료 인덱스, 아웃박스와 복구 큐가 모두 비어 있고 Redis 관측 이후 잔액 변경이 없을 때 보정한다.
+
+대사는 `user_credits.initial_credits`에서 확정 원장 차감액을 합산해 뺀다. 기존 볼륨은 `005` 적용 후 `infra/postgres/006-initial-credit-baseline.sql`을 같은 방식으로 적용한다. 마이그레이션은 기존 PostgreSQL 잔액과 확정 차감 합계로 초기 지급액을 한 번 역산한다.
+
+`GATEWAY_RECONCILIATION_WORKER_ENABLED=true`로 주기 대사를 켤 수 있다. 기본 주기는 30초이며 `GATEWAY_RECONCILIATION_WORKER_DELAY`로 조정한다. 워커는 Redis에 이미 생성된 지갑을 배치로 점검하며, 홀딩이나 미처리 정산이 있으면 점검을 보류한다. 워커의 자동 보정도 `GATEWAY_RECONCILIATION_REPAIR_ENABLED` 설정을 따른다.
+
 
 진단에서 PII를 발견하면 `maskedPromptPreview`를 반환하고, 견적에 저장하는 프롬프트와 실행 옵션도 마스킹한다. 견적 실행 시 호출자는 처음 제출한 원본 프롬프트를 다시 보내야 한다. 민감정보가 감지된 실행은 응답 캐시 사용을 건너뛴다.
 

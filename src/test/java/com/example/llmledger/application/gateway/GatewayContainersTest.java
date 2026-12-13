@@ -155,7 +155,7 @@ class GatewayContainersTest {
         String journal = "billing:request:" + id;
 
         // Leave the stream open while the relay handles an expired lease, before any termination hook.
-        var recover = Flux.interval(Duration.ZERO, Duration.ofMillis(25))
+        var recover = Flux.interval(Duration.ZERO, Duration.ofMillis(25)).onBackpressureDrop()
             .concatMap(ignored -> redis.<String, String>opsForHash().get(journal, "checkpoint"))
             .filter(snapshot -> snapshot.contains("\"500\"")).next()
             .then(redis.delete("hold:" + id))
@@ -203,7 +203,10 @@ class GatewayContainersTest {
                 assertEquals("SKIPPED", result.status());
                 assertEquals(900L, result.observedCredits());
             })
-            .then(relay.flush()).then(audit.reconcile(user));
+            .then(relay.flush())
+            .then(sql.sql("UPDATE user_credits SET balance_credits = 975 WHERE user_id = :id")
+                .bind("id", user).fetch().rowsUpdated())
+            .then(audit.reconcile(user));
 
         StepVerifier.create(exercise).assertNext(result -> {
             assertEquals("MATCHED", result.status());
