@@ -206,6 +206,7 @@ async function execute(request, approvalId, reviewOnly = false) {
     if (response.status === 428 || (reviewOnly && response.ok)) {
       const data = await response.json();
       const details = data.review;
+      byId("preview-title").textContent = details ? "마스킹한 최적화 프롬프트" : "최적화된 프롬프트";
       const maskedText = (data.maskedInput ?? details.maskedInput).messages.map((message) => message.content).join("\n\n");
       const quote = data.estimatedHoldCredits ?? pending?.quote;
       pending = { request, approvalId: details?.approvalId, maskedText, quote };

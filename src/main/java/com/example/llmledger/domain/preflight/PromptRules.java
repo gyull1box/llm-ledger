@@ -22,6 +22,12 @@ public final class PromptRules {
     private static final Pattern CONSTRAINT = Pattern.compile("반드시|제외|이내|제한|금지|이하|이상|충돌|겹치|정합성|신경|길이|분량");
     private static final Pattern AUDIENCE = Pattern.compile("읽을|볼\\s*거|볼거|대상|독자");
     private static final Pattern ITEM_LIMIT = Pattern.compile("(\\d{1,3})\\s*(?:개\\s*)?항목\\s*(?:이내|이하)");
+    private static final Pattern FAST_ROUTE = Pattern.compile(
+        "^(?:(?:집에\\s*가고\\s*싶다|빨리\\s*가고\\s*싶다)[.!]\\s*)*"
+            + "(?<time>(?:오전|오후)\\s*\\d{1,2}시(?:\\s*\\d{1,2}분)?)\\s*(?:에\\s*)?퇴근(?:인데|하고)\\s*"
+            + "(?:여긴|여기는|현재\\s*위치는)\\s*(?<origin>[^.!?\\r\\n]{1,80}?)(?:이고|이고요)[,\\s]*"
+            + "(?:집은|도착지는)\\s*(?<destination>[^.!?\\r\\n]{1,80}?)(?:임|이야|입니다)[.,\\s]*"
+            + "(?:어떻게\\s*해야\\s*)?가장\\s*빨리\\s*갈\\s*수\\s*있(?:나|을까|나요)[.!?]?$");
     private static final String SUGGESTED_LIMIT = "핵심 10개 항목 이내로 작성해줘.";
 
     public Result analyze(String original, int maxTokens) {
@@ -29,6 +35,22 @@ public final class PromptRules {
         // Protected code and quoted literals retain their source layout.
         if (original.indexOf(96) >= 0 || original.contains("\"") || original.contains("“") || original.contains("‘")) {
             return new Result(original, maxTokens, new Quality(100, 100), List.of());
+        }
+        var route = FAST_ROUTE.matcher(original.strip());
+        if (route.matches()) {
+            String optimized = """
+                ### 1. 목적 및 대상
+                - 경로 최적화. %s에서 %s까지 가장 빠른 이동 경로를 추천해줘.
+
+                ### 2. 핵심 제약사항
+                - %s 퇴근 후 출발.
+
+                ### 3. 출력 형식
+                - 추천 경로와 예상 소요 시간을 알려줘.
+                """.formatted(route.group("origin").strip(), route.group("destination").strip(),
+                    route.group("time")).strip();
+            return new Result(optimized, maxTokens, new Quality(90, 100),
+                List.of(new Feedback(CONTEXT_REORDERED, "이동 목적과 출발·도착 조건을 추출했습니다.")));
         }
         var unique = new LinkedHashSet<String>();
         boolean courtesyRemoved = false;
