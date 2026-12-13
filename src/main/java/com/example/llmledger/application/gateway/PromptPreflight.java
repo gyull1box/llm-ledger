@@ -47,8 +47,10 @@ public final class PromptPreflight {
                 masked = session.maskedInput().messages().getFirst().content();
                 sensitive = session.hasSensitiveData();
             }
-            var result = rules.analyze(masked, maxTokens);
+            var enhanced = rules.analyze(masked, maxTokens);
             int originalInput = tokenizer.estimate(masked);
+            var result = model != null && !model.equals("gateway") && tokenizer.estimate(enhanced.prompt()) >= originalInput
+                ? preferSaving(masked, maxTokens, originalInput, enhanced) : enhanced;
             int optimizedInput = tokenizer.estimate(result.prompt());
             int originalTotal = originalInput + maxTokens;
             int optimizedTotal = optimizedInput + result.maxTokens();
@@ -74,6 +76,11 @@ public final class PromptPreflight {
                     return quotes.save(userId, resultQuote).thenReturn(resultQuote);
                 });
         });
+    }
+
+    private PromptRules.Result preferSaving(String masked, int maxTokens, int originalInput, PromptRules.Result enhanced) {
+        var compact = rules.compact(masked, maxTokens);
+        return tokenizer.estimate(compact.prompt()) < originalInput ? compact : enhanced;
     }
 }
 

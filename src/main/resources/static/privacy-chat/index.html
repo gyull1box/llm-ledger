@@ -11,30 +11,35 @@
   <main>
     <header>
       <p class="brand">LLM Ledger</p>
-      <h1>민감정보 검토 채팅</h1>
-      <p>모델 호출 전에 마스킹 미리보기와 예상 최대 크레딧을 확인합니다.</p>
+      <h1>AI 요청 검토</h1>
+      <p>사내 AI Agent 앞에서 자연어 요청을 다듬고, 민감정보와 예상 비용을 승인 전에 확인하는 게이트웨이입니다.</p>
     </header>
+
+    <div class="button-guide" aria-label="버튼 안내">
+      <div><strong>요청 검토</strong><p>프롬프트를 구조화하고, 민감정보와 예상 최대 크레딧을 확인합니다.</p></div>
+      <div><strong>로컬 문서 검토</strong><p>문서의 민감정보를 로컬 모델로 찾아 마스킹 제안을 보여줍니다.</p></div>
+      <div><strong>승인 후 실행</strong><p>검토한 프롬프트를 실행하고 실제 청구액과 반환액을 확인합니다.</p></div>
+    </div>
 
     <div class="workspace">
       <form id="chat">
-        <h2>요청</h2>
-        <label for="user">사용자 ID</label>
-        <input id="user" required placeholder="사용자 UUID" autocomplete="off">
-        <label for="token">프로젝트 토큰 <small>인증이 설정된 경우</small></label>
-        <input id="token" type="password" autocomplete="off">
-        <label for="model">모델</label>
-        <input id="model" required value="gateway">
+        <h2>Agent에 보낼 메시지</h2>
+        <p class="demo-account">WireMock 데모 계정이 설정되어 있습니다. 결제 없이 체험할 수 있습니다.</p>
+        <input id="user" type="hidden" value="00000000-0000-4000-8000-000000000002">
+        <input id="token" type="hidden" value="">
+        <input id="model" type="hidden" value="gateway">
         <label for="prompt">메시지</label>
         <textarea id="prompt" rows="7" maxlength="8192" required
           placeholder="예: 고객명: 홍길동, 결제액 125,000원의 결제 내역을 요약해 줘."></textarea>
         <div class="actions submit-actions">
           <button id="send" type="submit">요청 검토</button>
+          <button id="load-example" class="secondary" type="button">예시 불러오기</button>
           <button id="document-preview" class="secondary" type="button">로컬 문서 검토</button>
         </div>
       </form>
 
       <section id="result" aria-labelledby="result-title">
-        <h2 id="result-title">처리 결과</h2>
+        <h2 id="result-title">최적화 프롬프트</h2>
         <p id="status" role="status">요청을 검토하면 여기에 결과가 표시됩니다.</p>
         <div id="review" hidden>
           <h3 id="preview-title">최적화된 프롬프트</h3>
@@ -74,6 +79,15 @@
         </div>
       </section>
     </div>
+    <section class="integration" aria-labelledby="integration-title">
+      <h2 id="integration-title">사내 Agent 연동 방법</h2>
+      <ol>
+        <li><strong>로컬 실행.</strong> 저장소를 내려받고 <code>docker compose up -d</code>로 의존 서비스를 시작한 뒤, README의 계정 생성 명령과 Gradle 실행 명령을 따릅니다.</li>
+        <li><strong>백엔드 연결.</strong> Agent 서버에서 <code>POST /v1/chat/analyze</code>로 검토·견적을 요청합니다. 승인 후 <code>POST /v1/chat/completions</code>로 사용자 UUID를 담은 <code>X-User-Id</code>, 요청별 UUID인 <code>Idempotency-Key</code>, 모델과 메시지, 선택한 견적 정보를 보냅니다.</li>
+        <li><strong>운영 인증.</strong> HTTPS에서 호출 프로젝트 인증을 켜고 프로젝트 ID·사용자 UUID·토큰 해시를 등록합니다. Agent 서버가 <code>Authorization: Bearer …</code>를 보냅니다. 토큰 원문은 백엔드의 비밀 저장소에 보관합니다.</li>
+      </ol>
+      <p><a href="https://github.com/gyull1box/llm-ledger#readme">README에서 실행 명령과 인증 설정 보기</a></p>
+    </section>
   </main>
 </body>
 </html>

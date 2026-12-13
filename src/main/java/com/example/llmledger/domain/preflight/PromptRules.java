@@ -4,6 +4,7 @@ import static com.example.llmledger.domain.preflight.FeedbackType.*;
 
 import com.example.llmledger.domain.preflight.PromptQuote.Feedback;
 import com.example.llmledger.domain.preflight.PromptQuote.Quality;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashSet;
@@ -19,7 +20,7 @@ public final class PromptRules {
     private static final Pattern SHORT_LIMIT = Pattern.compile("너무\\s*길지\\s*않게");
     private static final Pattern BROAD = Pattern.compile("^(?:정리|요약|설명)(?:\\s*좀)?\\s*해\\s*줘[.!?]*$|.+(?:한|할)\\s*거\\s*해\\s*줘[.!?]*$");
     private static final Pattern FORM = Pattern.compile("표로|마크다운|목록|항목|체크리스트|JSON|CSV|출력\\s*형식|요약|분량", Pattern.CASE_INSENSITIVE);
-    private static final Pattern CONSTRAINT = Pattern.compile("반드시|제외|이내|제한|금지|이하|이상|충돌|겹치|정합성|신경|길이|분량");
+    private static final Pattern CONSTRAINT = Pattern.compile("반드시|필수|꼭|영업일|제외|이내|제한|금지|이하|이상|충돌|겹치|정합성|신경|길이|분량");
     private static final Pattern AUDIENCE = Pattern.compile("읽을|볼\\s*거|볼거|대상|독자");
     private static final Pattern ITEM_LIMIT = Pattern.compile("(\\d{1,3})\\s*(?:개\\s*)?항목\\s*(?:이내|이하)");
     private static final Pattern FAST_ROUTE = Pattern.compile(
@@ -28,39 +29,71 @@ public final class PromptRules {
             + "(?:여긴|여기는|현재\\s*위치는)\\s*(?<origin>[^.!?\\r\\n]{1,80}?)(?:이고|이고요)[,\\s]*"
             + "(?:집은|도착지는)\\s*(?<destination>[^.!?\\r\\n]{1,80}?)(?:임|이야|입니다)[.,\\s]*"
             + "(?:어떻게\\s*해야\\s*)?가장\\s*빨리\\s*갈\\s*수\\s*있(?:나|을까|나요)[.!?]?$");
+    private static final Pattern DIRECT_ROUTE = Pattern.compile(
+        "^(?<origin>[^.!?\\r\\n]{1,80}?)에서\\s*(?<destination>[^.!?\\r\\n]{1,80}?)까지\\s*"
+            + "(?:가는\\s*)?(?:가장\\s*)?빠른\\s*(?:이동\\s*)?경로(?:를)?\\s*(?:추천|알려)\\s*(?:해\\s*줘|줘)[.!?]?$");
+    private static final Pattern CLOCK = Pattern.compile("(오전|오후)\\s*(\\d{1,2})시(?:\\s*(\\d{1,2})분)?");
+    private static final Pattern EXPLICIT_FORMAT = Pattern.compile(
+        "표(?:로|\\s*형식)|마크다운|목록|불릿|JSON|CSV|출력\\s*형식|\\d+\\s*(?:줄|항목|자|개|토큰)",
+        Pattern.CASE_INSENSITIVE);
+    private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|트러블슈팅|중복\\s*실행|리뷰|코드|왜");
+    private static final Pattern DRAFT = Pattern.compile("초안|문자|메일|안내문|작성|기획");
+    private static final Pattern LEADING_NOISE = Pattern.compile(
+        "^(?:(?:안녕하세요|오늘도\\s*고생이\\s*많으십니다|너무\\s*급해서요|아\\s*진짜\\s*왜\\s*이러지|아\\s*그리고)[\\s.!?。！？,]+)+");
+    private static final Pattern PROTECTED_TOKEN = Pattern.compile("<[A-Z_]+_[0-9]+>");
+    private static final Pattern SUMMARY = Pattern.compile("요약|정리|핵심|체크리스트|리스트");
+    private static final Pattern OPTIONS = Pattern.compile("경로|빠른|비교|추천|방법|선택|장단점");
+    private static final String CONCISE = "답변 범위: 불필요한 서론 없이 핵심 결론만 간결하게 제시";
+    private static final String RANKED_OPTIONS =
+        "구성: 우선순위별 핵심 요약 리스트 (최대 3개 안, 항목별 예상 소요 시간/비용 및 핵심 근거 포함)";
     private static final String SUGGESTED_LIMIT = "핵심 10개 항목 이내로 작성해줘.";
 
     public Result analyze(String original, int maxTokens) {
+        return analyze(original, maxTokens, true);
+    }
+
+    public Result compact(String original, int maxTokens) {
+        return analyze(original, maxTokens, false);
+    }
+
+    private Result analyze(String original, int maxTokens, boolean enrich) {
         var feedback = new ArrayList<Feedback>();
         // Protected code and quoted literals retain their source layout.
         if (original.indexOf(96) >= 0 || original.contains("\"") || original.contains("“") || original.contains("‘")) {
             return new Result(original, maxTokens, new Quality(100, 100), List.of());
         }
+        if (original.startsWith(Slot.GOAL.heading) && original.contains(Slot.CONSTRAINT.heading)
+                && original.contains(Slot.FORMAT.heading)) {
+            return new Result(original, maxTokens, new Quality(100, 100), List.of());
+        }
         var route = FAST_ROUTE.matcher(original.strip());
         if (route.matches()) {
-            String optimized = """
-                ### 1. 목적 및 대상
-                - 경로 최적화. %s에서 %s까지 가장 빠른 이동 경로를 추천해줘.
-
-                ### 2. 핵심 제약사항
-                - %s 퇴근 후 출발.
-
-                ### 3. 출력 형식
-                - 추천 경로와 예상 소요 시간을 알려줘.
-                """.formatted(route.group("origin").strip(), route.group("destination").strip(),
-                    route.group("time")).strip();
-            return new Result(optimized, maxTokens, new Quality(90, 100),
-                List.of(new Feedback(CONTEXT_REORDERED, "이동 목적과 출발·도착 조건을 추출했습니다.")));
+            String time = route.group("time");
+            return routePrompt(route.group("origin"), route.group("destination"), time, maxTokens);
         }
-        var unique = new LinkedHashSet<String>();
+        var directRoute = DIRECT_ROUTE.matcher(original.strip());
+        if (directRoute.matches()) {
+            return routePrompt(directRoute.group("origin"), directRoute.group("destination"), null, maxTokens);
+        }
+        var unique = new ArrayList<String>();
+        var seen = new LinkedHashSet<String>();
         boolean courtesyRemoved = false;
         boolean duplicate = false;
         for (String raw : SENTENCES.split(original.strip())) {
-            String sentence = COURTESY.matcher(raw.strip()).replaceAll("").strip();
-            sentence = HEDGE.matcher(sentence).replaceFirst("해줘.");
+            String sentence = raw.strip();
+            boolean protectedContent = PROTECTED_TOKEN.matcher(sentence).find();
+            sentence = LEADING_NOISE.matcher(sentence).replaceFirst("");
+            if (!protectedContent) {
+                sentence = COURTESY.matcher(sentence).replaceAll("").strip();
+                sentence = HEDGE.matcher(sentence).replaceFirst("해줘.");
+            }
             courtesyRemoved |= !sentence.equals(raw.strip());
             if (!sentence.isBlank()) {
-                duplicate |= !unique.add(sentence);
+                if (seen.add(sentence) || protectedContent) {
+                    unique.add(sentence);
+                } else {
+                    duplicate = true;
+                }
             }
         }
         if (unique.isEmpty()) {
@@ -100,7 +133,22 @@ public final class PromptRules {
         }
 
         String cleaned = String.join("\n", unique);
-        String optimized = unique.size() > 1 || lengthSuggestion ? render(slots) : cleaned;
+        boolean explicitFormat = EXPLICIT_FORMAT.matcher(cleaned).find() || lengthSuggestion;
+        var defaultFormat = !enrich || explicitFormat ? null : classifyIntent(cleaned).format;
+        boolean structured = unique.size() > 1 || lengthSuggestion || defaultFormat != null || explicitFormat;
+        if (structured && enrich) {
+            if (!hasExplicitDetail(cleaned)) {
+                slots.get(Slot.CONSTRAINT).add(CONCISE);
+            }
+            String context = timeContext(cleaned);
+            if (context != null && OPTIONS.matcher(cleaned).find()) {
+                slots.get(Slot.CONSTRAINT).add(context);
+            }
+            if (defaultFormat != null) {
+                slots.get(Slot.FORMAT).add(defaultFormat);
+            }
+        }
+        String optimized = structured ? render(slots, enrich) : cleaned;
         if (!optimized.equals(cleaned)) {
             feedback.add(new Feedback(CONTEXT_REORDERED, "목적 및 대상, 핵심 제약사항, 출력 형식 순서로 정리했습니다."));
         }
@@ -118,6 +166,81 @@ public final class PromptRules {
         int before = 100 - ambiguityPenalty - (courtesyRemoved ? 10 : 0) - (duplicate ? 10 : 0);
         int after = 100 - (broad ? 25 : 0) - (unresolved && vague ? 15 : 0);
         return new Result(optimized, optimizedMax, new Quality(before, after), feedback);
+    }
+
+    private static Result routePrompt(String origin, String destination, String time, int maxTokens) {
+        var constraints = new ArrayList<String>();
+        if (time != null) {
+            constraints.add("출발 시각: " + (normalizedTime(time).isEmpty() ? time : normalizedTime(time) + " (" + time + ")") + " 퇴근 후");
+            constraints.add(timeContext(time + " 퇴근"));
+        }
+        constraints.add(CONCISE);
+        String optimized = """
+            ### 1. 목적 및 대상
+            - 목적: 가장 빠른 이동 경로 추천
+            - 출발지: %s
+            - 도착지: %s
+
+            ### 2. 핵심 제약사항 (필수 반영)
+            - %s
+
+            ### 3. 출력 형식
+            - %s
+            """.formatted(origin.strip(), destination.strip(), String.join("\n- ", constraints), RANKED_OPTIONS).strip();
+        return new Result(optimized, maxTokens, new Quality(90, 100),
+            List.of(new Feedback(CONTEXT_REORDERED, "이동 목적과 출발·도착 조건을 추출했습니다.")));
+    }
+
+    private static Intent classifyIntent(String text) {
+        if (CODE.matcher(text).find()) {
+            return Intent.ANALYSIS_DEBUG;
+        }
+        if (DRAFT.matcher(text).find()) {
+            return Intent.GENERATION_DRAFT;
+        }
+        if (SUMMARY.matcher(text).find()) {
+            return Intent.SUMMARY_EXTRACT;
+        }
+        return OPTIONS.matcher(text).find() ? Intent.COMPARISON_DECISION : Intent.GENERATION_DRAFT;
+    }
+
+    private enum Intent {
+        ANALYSIS_DEBUG("구성: 1) 발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"),
+        COMPARISON_DECISION(RANKED_OPTIONS),
+        SUMMARY_EXTRACT("구성: 핵심 요약 불릿 포인트 (최대 5개 항목)"),
+        GENERATION_DRAFT("구성: 즉시 활용 가능한 초안 1건 (핵심 전달 사항 3~4문장 이내)");
+
+        private final String format;
+
+        Intent(String format) {
+            this.format = format;
+        }
+    }
+
+    private static boolean hasExplicitDetail(String text) {
+        return text.contains("자세히") || text.contains("상세히") || text.contains("상세하게");
+    }
+
+    private static String timeContext(String text) {
+        String time = normalizedTime(text);
+        String clock = time.isEmpty() ? "" : " (" + time + ")";
+        if (text.contains("퇴근")) return "혼잡도: 퇴근 시간대" + clock + "의 교통 정체와 혼잡도 고려";
+        if (text.contains("출근")) return "혼잡도: 출근 시간대" + clock + "의 교통 정체와 혼잡도 고려";
+        if (text.contains("점심")) return "혼잡도: 점심 시간대" + clock + "에 혼잡도가 달라질 수 있음을 고려";
+        return time.isEmpty() ? null : "시간대: " + time + " 기준의 교통과 혼잡도 고려";
+    }
+
+    private static String normalizedTime(String text) {
+        var clock = CLOCK.matcher(text);
+        if (!clock.find()) {
+            return "";
+        }
+        int hour = Integer.parseInt(clock.group(2));
+        int minute = clock.group(3) == null ? 0 : Integer.parseInt(clock.group(3));
+        if (hour < 1 || hour > 12 || minute > 59) {
+            return "";
+        }
+        return LocalTime.of(hour % 12 + (clock.group(1).equals("오후") ? 12 : 0), minute).toString();
     }
 
     private static boolean isStandaloneLengthHint(String sentence) {
@@ -157,15 +280,22 @@ public final class PromptRules {
         return counts.size() == 1 ? counts.getFirst() : 0;
     }
 
-    private static String render(EnumMap<Slot, List<String>> slots) {
+    private static String render(EnumMap<Slot, List<String>> slots, boolean enrich) {
         var output = new StringBuilder();
         for (var slot : Slot.values()) {
             if (!output.isEmpty()) {
                 output.append("\n\n");
             }
             output.append(slot.heading);
+            if (enrich && slot == Slot.CONSTRAINT) output.append(" (필수 반영)");
             for (String sentence : slots.get(slot)) {
-                output.append("\n- ").append(sentence);
+                String label = switch (slot) {
+                    case GOAL -> "요청";
+                    case CONSTRAINT -> "조건";
+                    case FORMAT -> "형식";
+                };
+                output.append("\n- ").append(!enrich || sentence.matches("^[가-힣 ]{1,12}: .*") ? "" : label + ": ")
+                    .append(sentence);
             }
         }
         return output.toString();

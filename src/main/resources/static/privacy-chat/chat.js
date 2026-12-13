@@ -94,6 +94,7 @@ function updateControls() {
   }
   byId("send").disabled = draftLocked;
   byId("document-preview").disabled = draftLocked;
+  byId("load-example").disabled = draftLocked;
   for (const id of ["edit-masked", "edit", "cancel", "use-document", "discard-document"]) {
     byId(id).disabled = busy;
   }
@@ -260,6 +261,11 @@ async function execute(request, approvalId, reviewOnly = false) {
     nextFocus?.focus();
   }
 }
+
+byId("load-example").addEventListener("click", () => {
+  byId("prompt").value = "집에 가고 싶다. 빨리 가고 싶다. 오후 5시에 퇴근인데 여긴 방배카페골목이고 집은 길음역임. 어떻게 해야 가장 빨리 갈 수 있나";
+  byId("prompt").focus();
+});
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();

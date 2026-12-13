@@ -18,7 +18,7 @@ Docker를 실행한 뒤 PowerShell에서 다음 명령을 실행한다. 이미 �
 git clone https://github.com/gyull1box/llm-ledger.git
 cd llm-ledger
 docker compose up -d --wait
-docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_credits (user_id, balance_credits) VALUES ('00000000-0000-4000-8000-000000000001', 10000) ON CONFLICT DO NOTHING;"
+docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_credits (user_id, balance_credits) VALUES ('00000000-0000-4000-8000-000000000001', 10000), ('00000000-0000-4000-8000-000000000002', 1000000) ON CONFLICT DO NOTHING;"
 .\gradlew.bat bootRun
 ```
 
@@ -26,7 +26,7 @@ docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_cre
 
 ### 2. 채팅에서 가명 처리 확인
 
-[민감정보 검토 채팅](http://localhost:8080/privacy-chat/index.html)을 열고 사용자 ID에 `00000000-0000-4000-8000-000000000001`을 입력한다. 모델은 `gateway`를 사용한다. 기본 로컬 설정에서는 토큰을 비워 두고, 인증을 켠 환경에서는 등록한 사용자 ID와 프로젝트 토큰을 입력한다.
+[민감정보 검토 채팅](http://localhost:8080/privacy-chat/index.html)을 열면 테스트 계정과 `gateway` 모델이 설정된 상태로 시연할 수 있다. 인증을 활성화한 운영 환경에서는 Agent 백엔드가 자격 증명을 전달한다.
 
 `고객명: 홍길동, 결제액 125,000원을 요약해 줘.`를 보내면 `고객명: <NAME_1>`과 원래 결제액을 확인할 수 있다. 그대로 보내려면 **가명 처리 후 실행**을 누른다.
 

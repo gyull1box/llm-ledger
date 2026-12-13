@@ -298,14 +298,15 @@ def exercise_privacy_browser():
         browser = playwright.chromium.launch()
         page = browser.new_page()
         page.goto(URL + "/privacy-chat/index.html")
-        page.locator("#user").fill(ACCOUNT)
-        page.locator("#token").fill(TOKEN)
+        page.locator("#user").evaluate("(element, value) => element.value = value", ACCOUNT)
+        page.locator("#token").evaluate("(element, value) => element.value = value", TOKEN)
         page.get_by_label("메시지", exact=True).fill(prompt)
 
         with page.expect_response(is_completion) as review_response:
             page.get_by_role("button", name="요청 검토").click()
         assert review_response.value.status == 428
-        expect(page.locator("#preview")).to_have_text(masked_prompt)
+        expect(page.locator("#preview")).to_contain_text(masked_prompt)
+        optimized_masked = page.locator("#preview").text_content()
         expect(page.locator("#estimated-hold")).to_be_visible()
         page.get_by_role("button", name="취소", exact=True).click()
         expect(page.locator("#review")).to_be_hidden()
@@ -322,9 +323,10 @@ def exercise_privacy_browser():
         expect(page.locator("#review")).to_be_visible()
         page.get_by_label("<PHONE_1> 처리 방식", exact=True).select_option(label="회신 완료")
         page.get_by_label("<ACCOUNT_1> 처리 방식", exact=True).select_option(label="내부 대조 결과 일치")
-        expect(page.locator("#preview")).to_have_text(edited_prompt)
+        expect(page.locator("#preview")).to_contain_text(edited_prompt)
+        optimized_edited = page.locator("#preview").text_content()
         page.get_by_role("button", name="가명본 편집", exact=True).click()
-        expect(page.get_by_label("메시지", exact=True)).to_have_value(edited_prompt)
+        expect(page.get_by_label("메시지", exact=True)).to_have_value(optimized_edited)
         expect(page.locator("#review")).to_be_hidden()
         assert get_json(path)["balanceCredits"] == before
         assert not delivered_messages()
@@ -339,8 +341,8 @@ def exercise_privacy_browser():
         edited_request = edited_execution.value.request
         assert edited_request.headers["idempotency-key"] != review_response.value.request.headers["idempotency-key"]
         assert "x-privacy-approval" not in edited_request.headers
-        assert edited_request.post_data_json["messages"][0]["content"] == edited_prompt
-        expect(page.locator("#answer")).to_have_text(edited_prompt)
+        assert edited_request.post_data_json["messages"][0]["content"] == optimized_edited
+        expect(page.locator("#answer")).to_have_text(optimized_edited)
         edited_id = edited_request.headers["idempotency-key"]
         page.get_by_label("메시지", exact=True).fill(prompt)
 
@@ -372,7 +374,7 @@ def exercise_privacy_browser():
             page.get_by_role("button", name="가명 처리 후 실행").click()
         assert execution.value.status == 200
         assert execution.value.request.headers["idempotency-key"] == request_id
-        expect(page.locator("#answer")).to_have_text(masked_prompt)
+        expect(page.locator("#answer")).to_have_text(optimized_masked)
         records = [await_record(edited_id), await_record(request_id)]
         expect(page.locator("#charged-credits")).to_have_text(f'{records[-1]["settledCredits"]:,} 크레딧')
         expect(page.locator("#released-credits")).to_have_text(f'{records[-1]["releasedCredits"]:,} 크레딧')
@@ -385,7 +387,7 @@ def exercise_privacy_browser():
     assert int(postgres(f"SELECT balance_credits FROM user_credits WHERE user_id = '{ACCOUNT}'")) == before - charge
     for settled_id in (edited_id, request_id):
         assert postgres(f"SELECT count(*) FROM settlement_ledger WHERE idempotency_key = '{settled_id}'") == "1"
-    assert set(delivered_messages()) == {edited_prompt, masked_prompt}
+    assert set(delivered_messages()) == {optimized_edited, optimized_masked}
     print(f"Chromium privacy chat: selected values delivered, balance {before} -> {before - charge}, one ledger row per request", flush=True)
 
 
