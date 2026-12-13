@@ -284,7 +284,6 @@ def exercise_privacy_browser():
     prompt = "고객명: 홍길동, 연락처: 01012345678, 계좌 123-45-678901, 결제액 125,000원을 요약해 줘."
     edited_prompt = "고객명: [제외], 연락처: 회신 완료, 계좌 내부 대조 결과 일치, 결제액 125,000원을 요약해 줘."
     masked_prompt = "고객명: <NAME_1>, 연락처: <PHONE_1>, 계좌 <ACCOUNT_1>, 결제액 125,000원을 요약해 줘."
-    mock_answer = re.compile(r"^Hello from (?:primary|fallback)-mock$")
 
     def is_completion(response):
         return response.url == URL + "/v1/chat/completions"
@@ -304,15 +303,16 @@ def exercise_privacy_browser():
         page.get_by_label("메시지", exact=True).fill(prompt)
 
         with page.expect_response(is_completion) as review_response:
-            page.get_by_role("button", name="요청 보내기").click()
+            page.get_by_role("button", name="요청 검토").click()
         assert review_response.value.status == 428
         expect(page.locator("#preview")).to_have_text(masked_prompt)
+        expect(page.locator("#estimated-hold")).to_be_visible()
         page.get_by_role("button", name="취소", exact=True).click()
         expect(page.locator("#review")).to_be_hidden()
         assert get_json(path)["balanceCredits"] == before
 
         with page.expect_response(is_completion) as review_response:
-            page.get_by_role("button", name="요청 보내기").click()
+            page.get_by_role("button", name="요청 검토").click()
         assert review_response.value.status == 428
         page.get_by_text("민감정보 항목별 처리", exact=True).click()
         page.get_by_label("<NAME_1> 처리 방식", exact=True).select_option("omit")
@@ -328,19 +328,24 @@ def exercise_privacy_browser():
         expect(page.locator("#review")).to_be_hidden()
         assert get_json(path)["balanceCredits"] == before
         assert not delivered_messages()
+        with page.expect_response(is_completion) as edited_review:
+            page.get_by_role("button", name="요청 검토").click()
+        assert edited_review.value.status == 200
+        assert edited_review.value.json()["estimatedHoldCredits"] > 0
+        assert not delivered_messages()
         with page.expect_response(is_completion) as edited_execution:
-            page.get_by_role("button", name="요청 보내기").click()
+            page.get_by_role("button", name="승인 후 실행").click()
         assert edited_execution.value.status == 200
         edited_request = edited_execution.value.request
         assert edited_request.headers["idempotency-key"] != review_response.value.request.headers["idempotency-key"]
         assert "x-privacy-approval" not in edited_request.headers
         assert edited_request.post_data_json["messages"][0]["content"] == edited_prompt
-        expect(page.locator("#answer")).to_have_text(mock_answer)
+        expect(page.locator("#answer")).to_have_text(edited_prompt)
         edited_id = edited_request.headers["idempotency-key"]
         page.get_by_label("메시지", exact=True).fill(prompt)
 
         with page.expect_response(is_completion) as review_response:
-            page.get_by_role("button", name="요청 보내기").click()
+            page.get_by_role("button", name="요청 검토").click()
         assert review_response.value.status == 428
         request_id = review_response.value.request.headers["idempotency-key"]
         approval = review_response.value.json()["review"]["approvalId"]
@@ -367,11 +372,11 @@ def exercise_privacy_browser():
             page.get_by_role("button", name="가명 처리 후 실행").click()
         assert execution.value.status == 200
         assert execution.value.request.headers["idempotency-key"] == request_id
-        expect(page.locator("#answer")).to_have_text(mock_answer)
+        expect(page.locator("#answer")).to_have_text(masked_prompt)
         records = [await_record(edited_id), await_record(request_id)]
         expect(page.locator("#charged-credits")).to_have_text(f'{records[-1]["settledCredits"]:,} 크레딧')
         expect(page.locator("#released-credits")).to_have_text(f'{records[-1]["releasedCredits"]:,} 크레딧')
-        expect(page.locator("#settlement-status")).to_have_text("정산이 원장에 기록되었습니다.")
+        expect(page.locator("#credit-bar")).to_be_visible()
         browser.close()
 
     assert all(record["outcome"] == "COMPLETED" and record["settledCredits"] > 0 for record in records), records

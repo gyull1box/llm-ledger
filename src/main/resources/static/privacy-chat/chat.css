@@ -42,3 +42,9 @@ summary { cursor: pointer; font-weight: 650; }
   main { margin-top: 1.5rem; }
   .workspace { grid-template-columns: 1fr; }
 }
+
+#credit-bar:not([hidden]) { display: flex; overflow: hidden; height: .85rem; background: #e4ece6; border-radius: .5rem; margin-bottom: .65rem; }
+#charged-bar { background: #865529; }
+#released-bar { background: #286047; }
+#settlement-amounts dt { font-weight: 550; }
+#settlement-amounts #available-credits { font-weight: 700; }

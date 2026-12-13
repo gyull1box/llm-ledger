@@ -65,14 +65,26 @@ public final class Gateway {
 
     private Flux<String> streamMasked(UUID requestId, UUID userId, String hash, ChatInput prompt,
                                        int maxTokens, boolean cacheAllowed, OptimizationDecision optimization, UUID quoteId) {
-        long rate = Math.max(CACHE_PRICING.creditsPerToken(),
-            Math.max(models.primaryPricing().creditsPerToken(), models.fallbackPricing().creditsPerToken()));
-        int promptTokens = prompt.messages().stream().mapToInt(turn -> models.count(turn.content())).sum();
-        var hold = new Hold(requestId, userId, hash, (maxTokens + (long) promptTokens) * rate, optimization, quoteId);
+        int promptTokens = countInput(prompt);
+        var hold = new Hold(requestId, userId, hash, reservedCredits(promptTokens, maxTokens), optimization, quoteId);
         return settlement.streamPriced(hold, models.primaryPricing(), promptTokens,
             () -> route(hold, prompt, maxTokens, cacheAllowed)
                 .takeUntilOther(Mono.delay(Duration.ofSeconds(570))
                     .then(Mono.error(new ModelRouter.ModelUnavailable("Request exceeded holding window", null)))));
+    }
+
+    public long estimateHold(ChatInput masked, int maxTokens) {
+        return reservedCredits(countInput(masked), maxTokens);
+    }
+
+    private int countInput(ChatInput input) {
+        return input.messages().stream().mapToInt(turn -> models.count(turn.content())).sum();
+    }
+
+    private long reservedCredits(int promptTokens, int maxTokens) {
+        long rate = Math.max(CACHE_PRICING.creditsPerToken(),
+            Math.max(models.primaryPricing().creditsPerToken(), models.fallbackPricing().creditsPerToken()));
+        return (maxTokens + (long) promptTokens) * rate;
     }
 
     private Flux<PricedChunk> route(Hold hold, ChatInput prompt, int maxTokens, boolean cacheAllowed) {

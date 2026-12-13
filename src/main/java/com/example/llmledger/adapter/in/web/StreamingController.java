@@ -1,6 +1,7 @@
 package com.example.llmledger.adapter.in.web;
 
 import com.example.llmledger.application.gateway.Gateway;
+import com.example.llmledger.domain.preflight.PromptRules;
 import com.example.llmledger.application.gateway.CompletionExecution;
 import com.example.llmledger.domain.preflight.RoutingOption.Id;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,17 +102,50 @@ public final class StreamingController {
             ? hash(json.writeValueAsString(new OriginalCompletionRequest(request.model(), request.messages(),
                 request.maxTokens(), request.stream(), request.cache())))
             : hash(json.writeValueAsString(request));
-        String hash = clientAck ? hash("client-ack\n" + originalHash) : originalHash;
+        boolean reviewedExecution = "true".equals(exchange.getRequest().getHeaders().getFirst("X-Optimize-Reviewed"));
+        boolean reviewOnly = "true".equals(exchange.getRequest().getHeaders().getFirst("X-Review-Only"));
+        String hash = clientAck ? hash("client-ack\n" + originalHash)
+            : reviewedExecution ? hash("optimized-review\n" + originalHash) : originalHash;
         var input = new ChatInput(request.messages());
         boolean cache = !Boolean.FALSE.equals(request.cache());
         String privacyAction = json.writeValueAsString(new PrivacyAction(request.model(), request.maxTokens(),
             request.stream(), clientAck, cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization()));
-        requirePrivacyApproval(userId, requestId, privacyAction, input,
-            exchange.getRequest().getHeaders().getFirst("X-Privacy-Approval"));
-        var command = new CompletionExecution.Command(requestId, userId, hash, request.model(), input,
-            request.maxTokens(), cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization());
+        String approval = exchange.getRequest().getHeaders().getFirst("X-Privacy-Approval");
+        int maxTokens = request.maxTokens();
+        ChatInput plannedInput = input;
+        if (reviewOnly || reviewedExecution) {
+            if (clientAck || request.quoteId() != null || request.selectedOptionId() != null
+                    || Boolean.TRUE.equals(request.acceptOptimization()) || input.messages().size() != 1
+                    || !input.messages().getFirst().role().equals("user")) {
+                return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported review options"));
+            }
+            String reviewedAction = "structured-preview\n" + privacyAction;
+            var review = PiiGuardService.review(userId, requestId, reviewedAction, input, null);
+            var masked = review == null ? input : review.maskedInput();
+            var optimized = new PromptRules().analyze(masked.messages().getFirst().content(), maxTokens);
+            plannedInput = ChatInput.text(optimized.prompt());
+            maxTokens = optimized.maxTokens();
+            boolean approvalMissing = review != null && (approval == null
+                || PiiGuardService.review(userId, requestId, reviewedAction, input, approval) != null);
+            if (reviewOnly || approvalMissing) {
+                long credits = execution == null ? gateway.estimateHold(plannedInput, maxTokens)
+                    : execution.estimateHold(request.model(), plannedInput, maxTokens);
+                String message = approvalMissing && approval != null
+                    ? "이전 승인을 사용할 수 없습니다. 새 미리보기를 확인해 주세요." : null;
+                return Mono.just(ResponseEntity.status(review == null ? HttpStatus.OK : HttpStatus.PRECONDITION_REQUIRED)
+                    .cacheControl(org.springframework.http.CacheControl.noStore())
+                    .body(new CompletionReview(plannedInput, review, credits, message)));
+            }
+            cache = cache && review == null;
+        } else {
+            requirePrivacyApproval(userId, requestId, privacyAction, input, approval);
+        }
+        var command = new CompletionExecution.Command(requestId, userId, hash, request.model(), plannedInput,
+            maxTokens, cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization());
+        var modelInput = plannedInput;
+        int outputLimit = maxTokens;
         var run = execution == null
-            ? Mono.just(new CompletionExecution.Run(request.model(), gateway.stream(requestId, userId, hash, input, request.maxTokens(), cache)))
+            ? Mono.just(new CompletionExecution.Run(request.model(), gateway.stream(requestId, userId, hash, modelInput, outputLimit, cache)))
             : execution.resolve(command);
         return run.onErrorMap(ReservationRejected.class, StreamingController::rejection)
             .onErrorMap(CompletionExecution.InvalidSelection.class,
@@ -219,6 +253,8 @@ public final class StreamingController {
                                  UUID quoteId, Id optionId, Boolean acceptOptimization) {}
     public record PrivacyResponse(String code, String message, PiiGuardService.Review review,
                                   List<PrivacyOption> options) {}
+    public record CompletionReview(ChatInput maskedInput, PiiGuardService.Review review, long estimatedHoldCredits, String message) {}
+
     public record PrivacyOption(String id, String label) {}
 
     private static final class PrivacyApprovalRequired extends RuntimeException {

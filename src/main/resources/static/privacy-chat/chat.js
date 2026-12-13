@@ -28,6 +28,7 @@ function clearResult() {
   settlementCheck = null;
   settlement.hidden = true;
   settlementAmounts.hidden = true;
+  byId("credit-bar").hidden = true;
   answer.hidden = true;
   answer.textContent = "";
 }
@@ -57,7 +58,22 @@ async function showSettlement(request) {
           byId("charged-credits").textContent = creditFormatter.format(record.settledCredits) + " 크레딧";
           byId("released-credits").textContent = creditFormatter.format(record.releasedCredits) + " 크레딧";
           settlementAmounts.hidden = false;
-          settlementStatus.textContent = "정산이 원장에 기록되었습니다.";
+          settlementStatus.textContent = "요청에 확보한 크레딧";
+          const held = record.settledCredits + record.releasedCredits;
+          if (held > 0) {
+            byId("charged-bar").style.width = (100 * record.settledCredits / held) + "%";
+            byId("released-bar").style.width = (100 * record.releasedCredits / held) + "%";
+            byId("credit-bar").hidden = false;
+          }
+          const available = byId("available-credits");
+          available.textContent = "확인 중";
+          try {
+            const balance = await fetch(`../../v1/credits/${user}`, { headers, signal, cache: "no-store" });
+            if (!check.signal.aborted) available.textContent = balance.ok
+              ? creditFormatter.format((await balance.json()).balanceCredits) + " 크레딧" : "확인할 수 없음";
+          } catch {
+            if (!check.signal.aborted) available.textContent = "확인할 수 없음";
+          }
           return;
         }
       } else if (response.status !== 404 && response.status < 500) {
@@ -92,6 +108,7 @@ function clearReview() {
   pending = null;
   review.hidden = true;
   preview.textContent = "";
+  byId("estimated-hold").hidden = true;
   approvalExpiry.hidden = true;
   approvalExpiryTime.textContent = "";
   approvalExpiryTime.removeAttribute("datetime");
@@ -161,11 +178,12 @@ function showChoices(items) {
   refreshPreview();
 }
 
-async function execute(request, approvalId) {
+async function execute(request, approvalId, reviewOnly = false) {
   busy = true;
   updateControls();
   status.textContent = approvalId ? "가명으로 처리하고 있습니다." : "요청을 확인하고 있습니다.";
   let nextFocus;
+  const reviewedPrompt = pending?.maskedText;
   try {
     const headers = new Headers({
       "Content-Type": "application/json",
@@ -174,6 +192,8 @@ async function execute(request, approvalId) {
       "Idempotency-Key": request.id,
     });
     if (request.token) headers.set("Authorization", "Bearer " + request.token);
+    if (reviewOnly) headers.set("X-Review-Only", "true");
+    headers.set("X-Optimize-Reviewed", "true");
     if (approvalId) headers.set("X-Privacy-Approval", approvalId);
     const response = await fetch("../../v1/chat/completions", {
       method: "POST",
@@ -183,14 +203,24 @@ async function execute(request, approvalId) {
       redirect: "error",
     });
 
-    if (response.status === 428) {
+    if (response.status === 428 || (reviewOnly && response.ok)) {
       const data = await response.json();
-      const maskedText = data.review.maskedInput.messages.map((message) => message.content).join("\n\n");
-      pending = { request, approvalId: data.review.approvalId, maskedText };
-      status.textContent = data.message;
-      showApprovalExpiry(data.review.expiresAt);
-      showChoices(data.review.items ?? []);
-      const items = data.review.suggestions.map((text) => {
+      const details = data.review;
+      const maskedText = (data.maskedInput ?? details.maskedInput).messages.map((message) => message.content).join("\n\n");
+      const quote = data.estimatedHoldCredits ?? pending?.quote;
+      pending = { request, approvalId: details?.approvalId, maskedText, quote };
+      status.textContent = data.message ?? (details
+        ? "마스킹 결과와 예상 최대 크레딧을 확인하세요."
+        : "민감정보 감지 항목이 없습니다. 예상 최대 크레딧을 확인하세요.");
+      const estimate = byId("estimated-hold");
+      estimate.hidden = quote == null;
+      if (quote != null) estimate.textContent = "예상 최대 " + creditFormatter.format(quote)
+        + " 크레딧 · 미사용분은 실행 후 반환됩니다.";
+      byId("approve").textContent = details ? "가명 처리 후 실행" : "승인 후 실행";
+      byId("edit-masked").hidden = !details;
+      showApprovalExpiry(details?.expiresAt);
+      showChoices(details?.items ?? []);
+      const items = (details?.suggestions ?? []).map((text) => {
         const item = document.createElement("li");
         item.textContent = text;
         return item;
@@ -207,7 +237,7 @@ async function execute(request, approvalId) {
       const messages = {
         400: "사용자 ID와 요청 내용을 확인하세요.",
         401: "프로젝트 토큰을 확인하세요.",
-        402: "크레딧이 부족합니다.",
+        402: "실행 전에 확보할 크레딧이 부족합니다. 테스트 계정 또는 잔액을 확인하세요.",
         403: "이 사용자 ID로 요청할 권한이 없습니다.",
         404: "사용자 크레딧 계정을 찾을 수 없습니다.",
         409: "이 요청은 이미 처리 중이거나 처리되었습니다.",
@@ -216,10 +246,9 @@ async function execute(request, approvalId) {
       return;
     }
 
-    const data = await response.json();
-    answer.textContent = data.choices[0].message.content;
+    answer.textContent = reviewedPrompt ?? "";
     answer.hidden = false;
-    status.textContent = "처리가 완료되었습니다.";
+    status.textContent = "최적화된 프롬프트";
     void showSettlement(request);
     nextFocus = answer;
   } catch {
@@ -260,7 +289,7 @@ form.addEventListener("submit", (event) => {
       stream: false,
       cache: false,
     }),
-  });
+  }, null, true);
 });
 
 byId("approve").addEventListener("click", () => {
@@ -338,7 +367,7 @@ function closeDocumentReview(apply) {
   pendingDocument = null;
   byId("document-text").textContent = "";
   byId("document-review").hidden = true;
-  status.textContent = apply ? "제안을 적용했습니다. 메시지를 확인하고 요청을 보내세요." : "문서 검토를 취소했습니다.";
+  status.textContent = apply ? "제안을 적용했습니다. 메시지를 확인하고 요청 검토를 누르세요." : "문서 검토를 취소했습니다.";
   updateControls();
   byId("prompt").focus();
 }

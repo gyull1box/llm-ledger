@@ -12,7 +12,7 @@
     <header>
       <p class="brand">LLM Ledger</p>
       <h1>민감정보 검토 채팅</h1>
-      <p>민감정보가 감지되면 모델 호출 전에 가명 처리 결과를 확인합니다.</p>
+      <p>모델 호출 전에 마스킹 미리보기와 예상 최대 크레딧을 확인합니다.</p>
     </header>
 
     <div class="workspace">
@@ -28,17 +28,18 @@
         <textarea id="prompt" rows="7" maxlength="8192" required
           placeholder="예: 고객명: 홍길동, 결제액 125,000원의 결제 내역을 요약해 줘."></textarea>
         <div class="actions submit-actions">
-          <button id="send" type="submit">요청 보내기</button>
+          <button id="send" type="submit">요청 검토</button>
           <button id="document-preview" class="secondary" type="button">로컬 문서 검토</button>
         </div>
       </form>
 
       <section id="result" aria-labelledby="result-title">
         <h2 id="result-title">처리 결과</h2>
-        <p id="status" role="status">요청을 보내면 여기에 결과가 표시됩니다.</p>
+        <p id="status" role="status">요청을 검토하면 여기에 결과가 표시됩니다.</p>
         <div id="review" hidden>
           <h3>가명 처리 미리보기</h3>
           <p id="approval-expiry" hidden>승인 만료 시각 <time id="approval-expiry-time"></time></p>
+          <p id="estimated-hold" hidden></p>
           <pre id="preview" tabindex="0"></pre>
           <ul id="suggestions" hidden></ul>
           <details id="privacy-items" hidden>
@@ -64,7 +65,9 @@
         <div id="settlement" hidden>
           <h3>크레딧 정산</h3>
           <p id="settlement-status" role="status"></p>
+          <div id="credit-bar" hidden aria-hidden="true"><span id="charged-bar"></span><span id="released-bar"></span></div>
           <dl id="settlement-amounts" hidden>
+            <div><dt>사용 가능 잔액</dt><dd id="available-credits">확인 중</dd></div>
             <div><dt>청구</dt><dd id="charged-credits"></dd></div>
             <div><dt>반환</dt><dd id="released-credits"></dd></div>
           </dl>

@@ -33,6 +33,13 @@ public final class CompletionExecution {
         this.reservations = reservations;
     }
 
+    public long estimateHold(String model, ChatInput masked, int maxTokens) {
+        return pricing.find(model)
+            .map(rate -> planner.plan(rate, null, metered.inputTokens(masked), masked.messages().size(), maxTokens)
+                .estimatedCredits())
+            .orElseGet(() -> legacy.estimateHold(masked, maxTokens));
+    }
+
     public Mono<Run> resolve(Command command) {
         return Mono.defer(() -> {
             if (command.quoteId() == null) {
