@@ -17,7 +17,7 @@ final class CodeBlockPreservingOptimizer {
     static SeparatedPrompt extract(String original) {
         var matcher = FENCED_BLOCK.matcher(original);
         if (!matcher.find()) {
-            return new SeparatedPrompt(original, List.of());
+            return new SeparatedPrompt(original, "", List.of());
         }
 
         String markerPrefix = "__CODE_BLOCK_";
@@ -32,18 +32,28 @@ final class CodeBlockPreservingOptimizer {
         } while (matcher.find());
         matcher.appendTail(marked);
 
-        // The placeholders mark boundaries between prose fragments, not words for the rule engine.
-        String prose = Pattern.compile(Pattern.quote(markerPrefix) + "[0-9]+__")
-            .matcher(marked).replaceAll("\n");
-        return new SeparatedPrompt(prose, List.copyOf(blocks));
+        return new SeparatedPrompt(marked.toString(), markerPrefix, List.copyOf(blocks));
     }
 
-    record SeparatedPrompt(String prose, List<String> blocks) {
+    record SeparatedPrompt(String marked, String markerPrefix, List<String> blocks) {
         boolean hasCode() {
             return !blocks.isEmpty();
         }
 
-        PromptRules.Result restore(PromptRules.Result optimized) {
+        String prose(String text) {
+            return hasCode() ? markers().matcher(text).replaceAll("\n") : text;
+        }
+
+        String restoreInPlace(String text) {
+            return hasCode() ? markers().matcher(text).replaceAll(hit ->
+                Matcher.quoteReplacement(blocks.get(Integer.parseInt(hit.group(1))))) : text;
+        }
+
+        private Pattern markers() {
+            return Pattern.compile(Pattern.quote(markerPrefix) + "([0-9]+)__");
+        }
+
+        PromptRules.Result appendCode(PromptRules.Result optimized) {
             if (!hasCode()) {
                 return optimized;
             }

@@ -6,7 +6,6 @@ import com.example.llmledger.domain.preflight.PromptRules;
 import com.example.llmledger.domain.preflight.RoutingOption;
 import com.example.llmledger.domain.preflight.RoutingOption.Plan;
 import com.example.llmledger.domain.preflight.TaskComplexity;
-import com.example.llmledger.domain.preflight.TaskComplexityClassifier;
 import com.example.llmledger.domain.pricing.ModelTariff;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -14,7 +13,6 @@ import org.springframework.stereotype.Component;
 @Component
 public final class ModelQuotePlanner {
     private final ModelPricingRegistry pricing;
-    private final TaskComplexityClassifier classifier = new TaskComplexityClassifier();
     private final CostComparisonCalculator costs = new CostComparisonCalculator();
 
     public ModelQuotePlanner(ModelPricingRegistry pricing) {
@@ -44,13 +42,11 @@ public final class ModelQuotePlanner {
 
     PricedOptimization price(String model, PromptOptimization.Candidate candidate) {
         var tariff = pricing.require(model);
-        var complexity = classifier.classify(candidate.original(), candidate.originalInputTokens());
+        var complexity = candidate.complexity();
         var light = eligibleLighter(tariff, complexity);
+        candidate = candidate.costGuardStep(tariff.inputUnitPrice(), tariff.outputUnitPrice(), false);
         var assessment = costs.assess(tariff, light, candidate.originalInputTokens(), candidate.maxTokens(),
             candidate.optimizedInputTokens(), candidate.result().maxTokens(), candidate.originalReason());
-        if (assessment.originalRequired() && !candidate.originalRequired()) {
-            candidate = candidate.keepOriginal();
-        }
         return new PricedOptimization(candidate, assessment.comparison(), tariff, light, complexity);
     }
 

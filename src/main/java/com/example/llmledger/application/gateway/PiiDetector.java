@@ -3,8 +3,8 @@ package com.example.llmledger.application.gateway;
 import java.util.regex.Pattern;
 
 final class PiiDetector {
-    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY|NAME|ORG|QUASI|ADDRESS|ID|LINK)_[0-9]{1,9}>");
-    static final int MAX_PLACEHOLDER_LENGTH = 19;
+    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY|CAR_NUMBER|NAME|ORG|QUASI|ADDRESS|ID|LINK)_[0-9]{1,9}>");
+    static final int MAX_PLACEHOLDER_LENGTH = "<CAR_NUMBER_123456789>".length();
     private static final String NAME_CONTEXT =
         "(?<![\\p{L}\\p{N}_])(?:(?:고객명|담당자명|성명|이름|지원자명|추천인명)[ \\t]*[:：=][ \\t]*"
             + "|(?:고객|지원자|담당자|추천인)[ \\t]+(?=[가-힣]{2,5}[ \\t]*\\([ \\t]*"
@@ -16,8 +16,10 @@ final class PiiDetector {
     static final Pattern SENSITIVE = Pattern.compile(
         "(?<APIKEY>(?<![\\w-])sk-[A-Za-z0-9_-]{8,})"
         + "|(?<EMAIL>(?<![A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-])[A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-]{1,64}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)"
-        + "|(?<PHONE>(?<!\\d)010-\\d{4}-\\d{4}(?!\\d))"
+        + "|(?<PHONE>(?<!\\d)01\\d-\\d{3,4}-\\d{4}(?!\\d))"
         + "|(?<RRN>(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d))"
+        + "|" + FIELD_START + "(?<CARNUMBER>\\d{2,3}[가-힣]\\d{4})"
+        + "(?=(?:에서|으로|에게|이라|이며|이고|이면|인|은|는|이|가|을|를|의|과|와|도|로)?(?![\\p{L}\\p{N}_]))"
         + "|" + FIELD_START + "(?:연락처|휴대전화(?:[ \\t]*번호)?|휴대폰(?:[ \\t]*번호)?|전화번호)"
         + FIELD_SEPARATOR + "(?<LABELEDPHONE>010(?:\\d{8}|[ \\t]+\\d{4}[ \\t]+\\d{4}))(?!\\d)"
         + "|" + FIELD_START + "(?:주민등록번호|주민번호)" + FIELD_SEPARATOR
@@ -27,6 +29,8 @@ final class PiiDetector {
         + "|" + NAME_CONTEXT + "(?<NAME>[가-힣]{2,5})(?![\\p{L}\\p{N}_])"
         + "|(?m:^[ \\t]*(?:회사명|직장명|고객사명|학교명|프로젝트명)[ \\t]*[:：=][ \\t]*"
         + "(?<ORG>[\\p{L}][\\p{L} .·&()_-]{0,78}[\\p{L}])[ \\t]*(?=$))"
+        + "|" + FIELD_START + "고객사명" + FIELD_SEPARATOR
+        + "(?<INLINEORG>[\\p{L}\\p{N}][\\p{L}\\p{N} .·&()_-]{0,79}?)(?=[ \\t]*[,;\\r\\n]|[ \\t]*$)"
         + "|(?<QUASI>(?<!\\d)(?:19\\d{2}|20\\d{2}|\\d{2})년생[ \\t]+\\d{2}학번(?![\\d]))"
         + "|(?<QUASIRESIDENCE>(?<!\\d)(?:19\\d{2}|20\\d{2}|\\d{2})년생[ \\t]+"
         + "[가-힣]{2,8}[ \\t]+[가-힣]{2,8}(?:구|시|군))(?=[ \\t]+거주)"
@@ -42,7 +46,8 @@ final class PiiDetector {
 
     // Java regex named groups do not permit underscores.
     static final String[] TYPES = {"APIKEY", "EMAIL", "PHONE", "RRN", "ACCOUNT", "NAME", "ORG",
-        "QUASI", "QUASIRESIDENCE", "INITIAL", "ID", "LINK", "ADDRESS", "LABELEDPHONE", "LABELEDRRN"};
+        "QUASI", "QUASIRESIDENCE", "INITIAL", "ID", "LINK", "ADDRESS", "LABELEDPHONE", "LABELEDRRN",
+        "CARNUMBER", "INLINEORG"};
 
     private PiiDetector() {}
 }

@@ -10,6 +10,19 @@ import reactor.test.StepVerifier;
 
 class PiiMaskingSessionTest {
     @Test
+    void masksVehiclesAndAnInlineCustomerCompanyWithSafeChunkRestoration() {
+        String input = "고객사명: 가상정산, 차량번호 34가3440의 내역과 123허4567인 건, "
+            + "<CAR_NUMBER_1>, 주문코드 A34가3440B, 3402020원";
+        StepVerifier.create(PiiGuardService.protect(ChatInput.text(input), true, (masked, cache) -> {
+            assertTrue(!cache);
+            assertEquals("고객사명: <ORG_1>, 차량번호 <CAR_NUMBER_2>의 내역과 <CAR_NUMBER_3>인 건, "
+                + "<CAR_NUMBER_1>, 주문코드 A34가3440B, 3402020원", masked.messages().getFirst().content());
+            return Flux.just("<CAR_N", "UMBER_2>와 <CAR_", "NUMBER_3>, <CAR_NUMBER_1>, <OR", "G_1>");
+        })).expectNext("34가3440와 ", "123허4567, <CAR_NUMBER_1>, ", "가상정산")
+            .expectComplete().verify(Duration.ofSeconds(5));
+    }
+
+    @Test
     void masksCompactLabeledIdentifiersWithoutChangingUnlabeledNumbers() {
         String input = """
             휴대전화 번호: 01012345678, 대체 전화번호: 010 0000 0000

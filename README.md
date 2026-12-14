@@ -187,17 +187,18 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 | `StreamingSettlementTest` | 전달한 출력만 정산, 예약 응답 전 취소, 완료·실패 정산, ACK 스냅샷과 취소 경합. |
 | `PromptAnalysisControllerTest` | 사용자별 유사 이력과 견적 저장, 마스킹, 모델별 비교 비용, 여섯 초단문의 비용 상한, 작은 출력 상한에서의 원본 유지. |
 | `PromptOptimizerGeneralizationTest` | NPE 코드 원문, 조건·의도 보존, 비용 역전 차단, 명확한 단문 패스스루, README 실측 규칙과 기본 WebFlux 예시의 구조화. |
+| `ComprehensivePreflightVerificationTest` | 정산 조회, 배포 체크리스트, 환불 안내 초안, NPE 분석, 락 비교, 고복잡도 설계, 기존 헤더 보존의 7가지 시나리오와 비용 폴백. |
 | `PromptOptimizerTest` | 경로 추천의 장소·시간 조건과 명시한 출력 형식의 보존. |
 | `SelectedCompletionTest` | 승인 옵션과 원본 실행, 다운그레이드 제한, 부분 정산, 타 사용자 견적 거절. |
 | `StreamingControllerTest`, `PiiApprovalExpiryTest` | SSE 시작 전 428·402 처리, 승인 유효기간과 요청 연결. |
-| `PiiMaskingSessionTest`, `DocumentPrivacyTest` | 직접 식별자 마스킹, 청크 경계 복원, 매핑 폐기, 숫자 보존과 잘못된 후보 거절. |
+| `PiiMaskingSessionTest`, `DocumentPrivacyTest` | 차량번호와 명시된 고객사명 등 직접 식별자 마스킹, 청크 경계 복원, 매핑 폐기, 금액·주문코드 보존과 잘못된 후보 거절. |
 | `LocalDocumentPrivacyHttpTest`, `LocalDocumentPrivacyEvaluationTest` | 로컬 HTTP 스텁의 마스킹·`no-store`·503 처리, 선택 Ollama 실모델의 합성 문서 평가. |
 | `ProjectAuthenticationFilterTest` | 프로젝트 간 격리, 자격 증명 설정, ACK와 정산 조회의 소유권. |
 | `ModelRoutingTest`, `ProviderAdaptersTest`, `ProviderHttpClientTest` | 가용성 장애와 타임아웃 폴백, 첫 출력 후 전환 차단, 공급자 요청·이벤트·인증 헤더. |
 | `ModelPricingRegistryTest`, `OptimizationDecisionTest` | 모델 단가, 캐시 할인, 정수 범위와 승인 상태. |
 | `SettlementQueueAlertsTest` | 아웃박스·DLQ 경보 임계치, 관측 실패와 복구. |
 
-최신 검증에서 Gradle 테스트 81건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
+최신 검증에서 Gradle 테스트 92건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
 
 <details>
 <summary>선택 검증 및 연동</summary>

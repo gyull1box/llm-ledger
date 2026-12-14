@@ -140,6 +140,16 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
+    void masksVehicleNumberAndKeepsTheClearLookupWithinTheOriginalCost() {
+        var quote = meteredAnalysis("고객명이 김간동인 사람 차량번호 34가3440의 비용 정보 3402020원에 대해 검색해줘", 800);
+        String masked = "고객명이 김간동인 사람 차량번호 <CAR_NUMBER_1>의 비용 정보 3402020원에 대해 검색해줘";
+        assertEquals(masked, quote.maskedPromptPreview());
+        assertEquals(masked, quote.structuredOptimizedPrompt());
+        assertTrue(types(quote).containsAll(List.of(FeedbackType.PII_MASKED_WARNING, FeedbackType.ALREADY_OPTIMIZED)));
+        assertEquals(quote.costComparison().baselineOriginal(), quote.costComparison().options().getLast().estimate());
+    }
+
+    @Test
     void returnsBaselineAndBothOptimizationCostsInTheAnalysisResponse() {
         String prompt = "신규 고객 온보딩 회의 결과를 요약해줘. 다음 주 QA 일정과 담당자 인수인계 내용을 포함해줘. "
             + "요약은 3개 항목 이내로 정리해줘.";

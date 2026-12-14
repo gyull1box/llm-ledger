@@ -35,6 +35,8 @@ final class PiiMaskingSession implements AutoCloseable {
                     case "APIKEY" -> "API_KEY";
                     case "LABELEDPHONE" -> "PHONE";
                     case "LABELEDRRN" -> "RRN";
+                    case "CARNUMBER" -> "CAR_NUMBER";
+                    case "INLINEORG" -> "ORG";
                     case "QUASIRESIDENCE", "INITIAL" -> "QUASI";
                     default -> type;
                 };

@@ -36,13 +36,9 @@ public final class PromptPreflight {
 
     public Mono<PromptQuote> analyze(UUID userId, String prompt, int maxTokens, String model) {
         return Mono.defer(() -> {
-            String masked;
-            boolean sensitive;
-            try (var session = new PiiMaskingSession(ChatInput.text(prompt))) {
-                masked = session.maskedInput().messages().getFirst().content();
-                sensitive = session.hasSensitiveData();
-            }
-            var proposed = PromptOptimization.propose(masked, maxTokens);
+            var proposed = PromptOptimization.propose(prompt, maxTokens);
+            String masked = proposed.original();
+            boolean sensitive = !masked.equals(prompt);
             var priced = model == null || model.equals("gateway") ? null : planner.price(model, proposed);
             var candidate = priced == null ? proposed.atUniformRate() : priced.candidate();
             var result = candidate.result();
@@ -54,10 +50,6 @@ public final class PromptPreflight {
                     var feedback = new ArrayList<>(result.feedback());
                     match.ifPresent(value -> feedback.add(new Feedback(FeedbackType.SIMILAR_HISTORY_WARNING,
                         "최근 캐시에 유사한 요청이 있습니다.", value.cacheId(), value.similarity())));
-                    if (sensitive) {
-                        feedback.add(new Feedback(FeedbackType.PII_MASKED_WARNING,
-                            "민감정보를 감지해 미리보기에 마스킹을 적용했습니다."));
-                    }
                     var quote = new PromptQuote(UUID.randomUUID(), masked, result.prompt(), maxTokens,
                         result.maxTokens(), result.quality(), candidate.estimate(), feedback, null, null, null, null,
                         java.util.List.of(), sensitive ? masked : null,

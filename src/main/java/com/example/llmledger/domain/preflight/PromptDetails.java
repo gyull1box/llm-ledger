@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 final class PromptDetails {
-    private static final String TECHNOLOGY = "Spring WebFlux|Spring Boot|Lua Script|AtomicBoolean|PostgreSQL|"
+    private static final String TECHNOLOGY = "Spring WebFlux|WebFlux|Spring Boot|Lua Script|AtomicBoolean|PostgreSQL|"
         + "Testcontainers|WireMock|Resilience4j|Kubernetes|JavaScript|TypeScript|pgvector|Gradle|R2DBC|"
         + "Redis(?: Cluster)?|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|JDBC|SQL";
     private static final Pattern STACK = Pattern.compile("(?i)(?<![A-Za-z0-9_])(?:" + TECHNOLOGY + ")(?![A-Za-z0-9_])");
@@ -20,6 +20,9 @@ final class PromptDetails {
     private static final Pattern JOINED_COMPARISON = Pattern.compile(
         "(?<first>" + TARGET + ")[와과]\\s*(?<second>" + TARGET + ")"
             + "(?=\\s*(?:(?:간|사이)의?|[의을를])?\\s*(?:차이|비교|장단점|중\\s*어떤|[을를이가]?\\s*" + CHOOSE + "))");
+    private static final Pattern APPROACH_COMPARISON = Pattern.compile(
+        "(?<first>" + TARGET + ")\\s*방식(?:이랑|과|와)\\s+(?<second>[A-Za-z0-9가-힣 ]{2,48}?)\\s*방식"
+            + "(?=의?\\s*(?:장단점|비교|차이|중에))");
     private static final Pattern ARCHITECTURE_REQUEST = Pattern.compile("설계|아키텍처|코드\\s*작성|구현|패턴");
     private static final Pattern DESIGN_WITH_CODE = Pattern.compile(
         "(?<context>.+?)[을를]\\s*(?:보장|확보|유지)하기\\s*위한\\s+(?<design>.+?)\\s+아키텍처\\s*설계"
@@ -44,7 +47,10 @@ final class PromptDetails {
         "환불.{0,24}(?:두\\s*번|2\\s*회|중복).{0,12}(?:실행|처리)|(?:두\\s*번|2\\s*회|중복).{0,12}환불");
     private static final Pattern TWICE = Pattern.compile("두\\s*번|2\\s*회");
     private static final Pattern DISCONNECTED_CLIENT = Pattern.compile(
-        "클라이언트.{0,30}(?:창\\s*닫|연결.{0,8}(?:종료|끊)|연결\\s*해제)");
+        "클라이언트.{0,30}(?:창\\s*닫|연결.{0,8}(?:종료|끊)|연결\\s*해제|끊길\\s*때)");
+    private static final Pattern NPE = Pattern.compile("\\b(?:NPE|NullPointerException)\\b");
+    private static final Pattern REDIS_CLIENT = Pattern.compile("(?i)\\b(?:redisTemplate|reactiveRedisTemplate|redis)\\s*\\.");
+    private static final Pattern JAVA_FENCE = Pattern.compile("^\\h*`{3,}java\\h*\\R", Pattern.CASE_INSENSITIVE);
     private static final Pattern INCREASED_BALANCE = Pattern.compile("돈이\\s*늘어|잔액.{0,10}(?:증가|늘어)");
     private static final Pattern REFUND_REPORT = Pattern.compile(
         "Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 (?<sporadic>간헐적으로 )?"
@@ -65,16 +71,24 @@ final class PromptDetails {
         return ARCHITECTURE_REQUEST.matcher(text).find();
     }
 
-    static Details extract(String text, List<String> goals, List<String> sentences, String intentTitle, boolean architectureRequest) {
+    static Details extract(String text, List<String> goals, List<String> sentences, String intentTitle,
+                           boolean architectureRequest, List<String> codeBlocks) {
         var constraints = new ArrayList<String>();
-        var stack = STACK.matcher(text).results().map(MatchResult::group).distinct().toList();
+        var stack = new LinkedHashSet<>(STACK.matcher(text).results().map(MatchResult::group).toList());
+        if (codeBlocks.stream().anyMatch(block -> REDIS_CLIENT.matcher(block).find())) {
+            stack.add("Redis");
+        }
+        if (codeBlocks.stream().anyMatch(block -> JAVA_FENCE.matcher(block).find())
+                && stack.stream().noneMatch(technology -> technology.matches("(?i)Java(?: \\d+)?"))) {
+            stack.add("Java");
+        }
         if (!stack.isEmpty()) {
             constraints.add("기술 환경: " + String.join(", ", stack));
         }
 
-        var comparisons = Stream.concat(DIRECT_COMPARISON.matcher(text).results(),
-                JOINED_COMPARISON.matcher(text).results())
-            .map(match -> match.group("first") + " vs " + match.group("second")).distinct().toList();
+        var comparisons = Stream.of(DIRECT_COMPARISON, JOINED_COMPARISON, APPROACH_COMPARISON)
+            .flatMap(pattern -> pattern.matcher(text).results())
+            .map(match -> match.group("first") + " vs " + match.group("second").strip()).distinct().toList();
         boolean refundGuide = !architectureRequest && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))
             && comparisons.contains("AtomicBoolean vs Lua Script") && sentences.stream().map(PromptDetails::cleanClause)
                 .anyMatch(sentence -> DISCONNECTED_CLIENT.matcher(sentence).find() && REFUND_PROBLEM.matcher(sentence).find()
@@ -90,11 +104,26 @@ final class PromptDetails {
         }
         boolean refundIncident = false;
         var conditions = new LinkedHashSet<String>();
+        boolean codeDisconnect = !codeBlocks.isEmpty() && !architectureRequest && NPE.matcher(text).find()
+            && DISCONNECTED_CLIENT.matcher(text).find();
         for (String sentence : sentences) {
             if (represented.contains(sentence)) {
                 continue;
             }
             String content = cleanClause(sentence);
+            if (codeDisconnect && content.equals("NPE 발생")) {
+                represented.add(sentence);
+                continue;
+            }
+            if (codeDisconnect && DISCONNECTED_CLIENT.matcher(content).find()) {
+                conditions.add("핵심 상황: 클라이언트 연결 종료 시 NPE 발생");
+                represented.add(sentence);
+                continue;
+            }
+            if (isStandaloneComparison(content)) {
+                represented.add(sentence);
+                continue;
+            }
             if (DISCONNECTED_CLIENT.matcher(content).find() && REFUND_PROBLEM.matcher(content).find()) {
                 refundIncident = true;
                 if (refundGuide && INCREASED_BALANCE.matcher(content).find()) {
@@ -139,6 +168,14 @@ final class PromptDetails {
             purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 Redis 잔액 중복 환불 " + intentTitle;
         }
         return new Details(purpose, List.copyOf(constraints), List.copyOf(represented), refundGuide);
+    }
+
+    private static boolean isStandaloneComparison(String content) {
+        return Stream.of(DIRECT_COMPARISON, JOINED_COMPARISON).anyMatch(pattern -> {
+            var comparison = pattern.matcher(content);
+            return comparison.lookingAt() && content.substring(comparison.end()).strip().matches(
+                "(?:(?:의|을|를)?\\s*(?:비교|차이|장단점)(?:도|을|를)?\\s*(?:포함|정리)?)?");
+        });
     }
 
     private static Architecture architecture(List<String> sentences) {

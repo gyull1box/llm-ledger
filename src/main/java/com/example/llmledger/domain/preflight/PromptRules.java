@@ -13,9 +13,16 @@ import java.util.regex.Pattern;
 
 public final class PromptRules {
     private static final Pattern SENTENCES = Pattern.compile("(?<=[.!?。！？])\\s+|\\R+");
-    private static final Pattern COURTESY = Pattern.compile(
-        "^(?:안녕하세요|감사합니다|고맙습니다)(?:[.!?]+(?:\\s+|$)|$)|(?<=\\s)(?:부탁드립니다|감사합니다)[.!?]*$");
-    private static final Pattern HEDGE = Pattern.compile("(?:해\\s*주실\\s*수\\s*있을까요|해\\s*주시면\\s*감사하겠습니다)[?!.]*$");
+    private static final String GREETING = "안녕하세요|감사합니다|고맙습니다|오늘도\\s*고생이\\s*많으십니다|수고하십니다";
+    private static final Pattern COURTESY = Pattern.compile("^\\s*(?:" + GREETING + ")[\\s.!?。！？,]*$", Pattern.MULTILINE);
+    private static final Pattern EMOTION = Pattern.compile("아\\s*진짜\\s*(?:미치겠네|왜\\s*이러지)[^?.!。！？<_]*[?.!。！？]?"
+        + "|너무\\s*급해서\\s*그런데요[,!.]?|집에\\s*가고\\s*싶다[.]*|빨리\\s*가고\\s*싶다[.]*", Pattern.MULTILINE);
+    private static final Pattern HEDGE = Pattern.compile("(?:해\\s*주실\\s*수\\s*있을까요|해\\s*줄\\s*수\\s*있을까(?:요)?"
+        + "|해\\s*주시면\\s*감사하겠습니다|(?<space>\\s+)부탁드릴게요)[?!.。！？]*$");
+    private static final Pattern POLITE_FORMAT = Pattern.compile("(?<output>(?:표|테이블|리스트|불릿|목록|코드|JSON|CSV|마크다운)(?:으?로|만)\\s*"
+        + "(?:정리|요약|출력|작성|제공|응답)해\\s*(?:줘(?:요)?|주세요)[.!?。！？]*)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LOOKUP_HEDGE = Pattern.compile("\\s*좀(?:\\s*빨리)?\\s+(?=(?:조회|검색|확인)해)");
+    private static final Pattern TELL_HEDGE = Pattern.compile("좀\\s+알려\\s*주세요[.!?。！？]*$");
     private static final Pattern VAGUE = Pattern.compile("너무\\s*길지\\s*않게|적당히|알아서|자세히|대충");
     private static final Pattern SHORT_LIMIT = Pattern.compile("너무\\s*길지\\s*않게");
     private static final Pattern BROAD = Pattern.compile("^(?:정리|요약|설명)(?:\\s*좀)?\\s*해\\s*줘[.!?]*$|.+(?:한|할)\\s*거\\s*해\\s*줘[.!?]*$");
@@ -40,17 +47,27 @@ public final class PromptRules {
     private static final Pattern FORMAT_ONLY = Pattern.compile(
         "(?:표|테이블|리스트|불릿|목록|코드|JSON|CSV|마크다운)(?:\\s*형식)?(?:으?로|만)\\s*"
             + "(?:정리|요약|출력|작성|제공|응답)해\\s*(?:줘(?:요)?|주세요)[.!?。！？]*$", Pattern.CASE_INSENSITIVE);
+    private static final String LOOKUP_VERB = "(?:검색|조회|확인)해|찾아";
+    private static final String REQUEST_POLITENESS = "\\s*(?:줘(?:요)?|주세요|주실래요)[.!?。！？]*";
     private static final Pattern CLEAR_REQUEST = Pattern.compile(
-        "(?<subject>.+?)\\s*(?:요약|정리|번역|설명|계산)해\\s*(?:줘(?:요)?|주세요)[.!?。！？]*$");
+        "(?<subject>.+?)\\s*(?:(?:요약|정리|번역|설명|계산)해|" + LOOKUP_VERB + ")" + REQUEST_POLITENESS + "$");
+    private static final Pattern LOOKUP_REQUEST = Pattern.compile("(?:(?:" + LOOKUP_VERB + "|요약해|정리해)"
+        + REQUEST_POLITENESS + "|(?:조회|검색|확인|요약)\\s*(?:부탁(?:합니다|드립니다|해)?|요청(?:합니다)?)?[.!?。！？]*)$");
     private static final Pattern UNSPECIFIED_SUBJECT = Pattern.compile(
         "(?:(?:이|그|저)\\s*|(?:위|아래)(?:의)?\\s*)?(?:내용|자료|문서|텍스트|이것|이거|그것|그거)[을를]?");
-    private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|트러블슈팅|중복\\s*실행|리뷰|코드|왜|\\b(?:NPE|NullPointerException)\\b");
-    private static final Pattern DRAFT = Pattern.compile("초안|문자|메일|안내문|작성|기획");
+    private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|트러블슈팅|중복\\s*실행|리뷰|이슈|왜|\\b(?:NPE|NullPointerException|pinning)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NPE = Pattern.compile("\\b(?:NPE|NullPointerException)\\b");
+    private static final Pattern DRAFT = Pattern.compile("초안|문자|메일|공지|안내문|작성|기획|만들어\\s*줘");
     private static final Pattern LEADING_NOISE = Pattern.compile(
-        "^(?:(?:안녕하세요|오늘도\\s*고생이\\s*많으십니다|너무\\s*급해서요|아\\s*진짜\\s*왜\\s*이러지|아\\s*그리고)[\\s.!?。！？,]+)+");
+        "^(?:(?:" + GREETING + "|너무\\s*급해서(?:요|\\s*그런데요)|아\\s*진짜\\s*왜\\s*이러지|아\\s*그리고"
+            + "|집에\\s*가고\\s*싶다|빨리\\s*가고\\s*싶다|허리가\\s*좀\\s*아파서요)[\\s.!?。！？,]+"
+            + "|아\\s*진짜\\s*미치겠네[^?.!。！？<_]*(?:[?.!。！？]|$)\\s*)+");
+    private static final Pattern STANDALONE_NOISE_CLAUSE = Pattern.compile("(?<=\\s)허리가\\s*좀\\s*아파서요[.!?。！？]*$");
+    private static final Pattern HEADING = Pattern.compile("(?m)^\\h*###(?:\\h+|(?=\\p{L}))\\S");
+    private static final Pattern LINES = Pattern.compile("\\R+");
     private static final Pattern PROTECTED_TOKEN = Pattern.compile("<[A-Z_]+_[0-9]+>");
-    private static final Pattern SUMMARY = Pattern.compile("요약|정리|핵심|체크리스트|리스트");
-    private static final Pattern EXPLICIT_COMPARISON = Pattern.compile("비교|장단점|차이|\\bvs\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SUMMARY = Pattern.compile("요약|정리|핵심|체크리스트|리스트|검색|조회|찾아|확인");
+    private static final Pattern EXPLICIT_COMPARISON = Pattern.compile("비교|장단점|차이|중에|어떤\\s*게|빠른\\s*길|\\bvs\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern OPTIONS = Pattern.compile("경로|빠른|비교|추천|방법|선택|장단점");
     private static final String CONCISE = "답변 범위: 불필요한 서론 없이 핵심 결론만 간결하게 제시";
     private static final String RANKED_OPTIONS =
@@ -72,72 +89,158 @@ public final class PromptRules {
     }
 
     private Result optimize(String original, int maxTokens, Mode mode, int inputTokens) {
-        var separated = CodeBlockPreservingOptimizer.extract(original);
-        String prose = separated.prose();
-        boolean hasCode = separated.hasCode();
+        var prepared = clean(protect(original));
+        return format(classify(prepared, inputTokens), maxTokens, mode);
+    }
+
+    public ProtectedPrompt protect(String masked) {
+        return new ProtectedPrompt(masked, CodeBlockPreservingOptimizer.extract(masked));
+    }
+
+    public Prepared clean(ProtectedPrompt input) {
+        var separated = input.code();
+        var lines = new ArrayList<String>();
+        var seen = new LinkedHashSet<String>();
+        boolean noiseRemoved = false;
+        boolean duplicate = false;
+        var boundaries = HEADING.matcher(separated.marked()).find() ? LINES : SENTENCES;
+        for (String raw : boundaries.split(separated.marked().strip())) {
+            String sentence = raw.strip();
+            String cleaned = LEADING_NOISE.matcher(sentence).replaceFirst("");
+            if (!sentence.contains("\"") && !sentence.contains("“") && !sentence.contains("`")) {
+                cleaned = EMOTION.matcher(cleaned).replaceAll("");
+            }
+            if (cleaned.isBlank() && NPE.matcher(sentence).find()) {
+                cleaned = "NPE 발생.";
+            }
+            if (COURTESY.matcher(cleaned).matches()) {
+                cleaned = "";
+            }
+            cleaned = STANDALONE_NOISE_CLAUSE.matcher(cleaned).replaceFirst("");
+            cleaned = LOOKUP_HEDGE.matcher(cleaned).replaceAll(" ");
+            cleaned = TELL_HEDGE.matcher(cleaned).replaceFirst("알려줘");
+            cleaned = HEDGE.matcher(cleaned).replaceFirst("${space}해줘.").strip();
+            noiseRemoved |= !cleaned.equals(sentence);
+            if (!cleaned.isBlank()) {
+                if (seen.add(cleaned) || PROTECTED_TOKEN.matcher(cleaned).find()) {
+                    lines.add(cleaned);
+                } else {
+                    duplicate = true;
+                }
+            }
+        }
+        String marked = noiseRemoved || duplicate ? String.join("\n", lines) : separated.marked();
+        var sentences = SENTENCES.splitAsStream(separated.prose(marked).strip())
+            .map(String::strip).filter(sentence -> !sentence.isEmpty()).toList();
+        var feedback = new ArrayList<Feedback>();
+        if (noiseRemoved) {
+            feedback.add(new Feedback(BOILERPLATE_REMOVED, "인사말, 감정어 또는 완곡 표현을 정리했습니다."));
+        }
+        if (duplicate) {
+            feedback.add(new Feedback(REDUNDANCY_DETECTED, "반복된 문장을 한 번만 남겼습니다."));
+        }
+        return new Prepared(input, separated.restoreInPlace(marked), separated.prose(marked).strip(),
+            sentences, List.copyOf(feedback));
+    }
+
+    public Classified classify(Prepared prepared, int inputTokens) {
+        String prose = prepared.prose();
+        boolean hasCode = prepared.input().code().hasCode();
+        boolean lookup = lookupIsPrimary(prepared.sentences());
+        var intent = classifyIntent(prose, hasCode, lookup);
+        boolean architecture = intent == Intent.GENERATION_DRAFT && PromptDetails.requestsArchitecture(prose);
+        var complexity = new TaskComplexityClassifier().classify(prepared.cleanedText(), inputTokens);
+        return new Classified(prepared, intent, architecture, complexity, inputTokens);
+    }
+
+    public Result format(Classified classified, int maxTokens) {
+        return format(classified, maxTokens, Mode.ADAPTIVE);
+    }
+
+    private Result format(Classified classified, int maxTokens, Mode mode) {
+        var prepared = classified.prepared();
+        String prose = prepared.prose();
+        var separated = prepared.input().code();
+        var feedback = prepared.feedback();
         if (ReadmeAuditRules.isStructured(prose)) {
-            return new Result(original, maxTokens, new Quality(100, 100), List.of());
+            return new Result(prepared.cleanedText(), maxTokens, new Quality(100, 100), feedback);
         }
         if (ReadmeAuditRules.matches(prose)) {
-            int budget = mode == Mode.ADAPTIVE ? Math.min(maxTokens, Math.max(300, maxTokens / 2)) : maxTokens;
-            return separated.restore(ReadmeAuditRules.optimize(prose, budget));
+            int budget = mode == Mode.ADAPTIVE ? halfBudget(maxTokens) : maxTokens;
+            var readme = ReadmeAuditRules.optimize(prose, budget);
+            return separated.appendCode(new Result(readme.prompt(), budget, readme.quality(),
+                java.util.stream.Stream.concat(feedback.stream(), readme.feedback().stream()).toList()));
         }
-        if (isStructured(prose) || (!hasCode && preservesLiterals(prose)) || (hasCode && prose.isBlank())) {
-            return new Result(original, maxTokens, new Quality(100, 100), List.of());
+        if (HEADING.matcher(prose).find() || (!separated.hasCode() && preservesLiterals(prose))
+                || prepared.sentences().isEmpty()) {
+            return passthrough(prepared, maxTokens, maxTokens, HEADING.matcher(prose).find());
         }
-        if (!hasCode && mode != Mode.COMPACT && isClearSingleRequest(original, inputTokens)) {
-            return alreadyOptimized(original, maxTokens);
+        // Route examples retain their explicit origin, destination, and time slots.
+        if (!separated.hasCode() && !FAST_ROUTE.matcher(prose).matches() && !DIRECT_ROUTE.matcher(prose).matches()
+                && isClearSingleRequest(prepared, mode)) {
+            int budget = feedback.isEmpty() ? maxTokens : halfBudget(maxTokens);
+            return passthrough(prepared, maxTokens, budget, true);
         }
-        var result = mode == Mode.ADAPTIVE
-            ? adaptiveProse(prose, maxTokens, inputTokens, hasCode)
-            : analyzeProse(prose, maxTokens, mode == Mode.STRUCTURED, hasCode);
-        return separated.restore(result);
-    }
-
-    private Result adaptiveProse(String original, int maxTokens, int inputTokens, boolean hasCode) {
-        if (!hasCode && inputTokens <= 25) {
-            var diagnosis = analyzeProse(original, maxTokens, false, false);
-            var feedback = new ArrayList<>(diagnosis.feedback().stream()
-                .filter(item -> item.type() == BROAD_REQUEST || item.type() == MISSING_CONSTRAINTS).toList());
-            feedback.add(new Feedback(CONTEXT_REORDERED, "짧은 요청에 맞춰 간결한 지시를 적용했습니다."));
-            boolean explicit = hasExplicitFormat(original) || hasExplicitDetail(original) || original.contains("서론");
-            if (explicit) {
-                return new Result("[요청] " + original.strip(), diagnosis.maxTokens(), diagnosis.quality(), feedback);
+        var result = analyzeProse(classified, maxTokens, mode != Mode.COMPACT);
+        if (mode == Mode.ADAPTIVE && result.maxTokens() == maxTokens
+                && !OUTPUT_LENGTH.matcher(prose).find()) {
+            if (!separated.hasCode() && classified.inputTokens() <= 25 && !isConcrete(prepared)) {
+                boolean explicit = hasExplicitFormat(prose) || hasExplicitDetail(prose) || prose.contains("서론");
+                String wrapper = "[요청] " + prepared.cleanedText();
+                if (!explicit) {
+                    wrapper += "\n[제약] " + (SUMMARY.matcher(prose).find() ? "서론 제외, 핵심 5개 이내" : "서론 제외, 핵심만");
+                }
+                return new Result(wrapper, explicit ? maxTokens : halfBudget(maxTokens), result.quality(), result.feedback());
             }
-            var concise = SUMMARY.matcher(original).find() ? "서론 제외, 핵심 5개 이내" : "서론 제외, 핵심만";
-            int budget = Math.min(maxTokens, Math.max(300, maxTokens / 2));
-            return new Result("[요청] " + original.strip() + "\n[제약] " + concise, budget, diagnosis.quality(), feedback);
+            if (result.prompt().startsWith(Slot.GOAL.heading) && !hasExplicitDetail(prose)) {
+                result = new Result(result.prompt(), halfBudget(maxTokens), result.quality(), result.feedback());
+            }
         }
-        var result = analyzeProse(original, maxTokens, true, hasCode);
-        if (result.maxTokens() == maxTokens && result.prompt().startsWith(Slot.GOAL.heading)
-                && result.prompt().contains(CONCISE) && !OUTPUT_LENGTH.matcher(original).find()
-                && result.feedback().stream().noneMatch(item -> item.type() == BROAD_REQUEST || item.type() == MISSING_CONSTRAINTS)) {
-            int budget = Math.min(maxTokens, Math.max(300, maxTokens * 4 / 5));
-            return new Result(result.prompt(), budget, result.quality(), result.feedback());
-        }
-        return result;
+        return separated.appendCode(result);
     }
 
-    private static Result alreadyOptimized(String original, int maxTokens) {
-        return new Result(original, maxTokens, new Quality(100, 100), List.of(
-            new Feedback(ALREADY_OPTIMIZED, "단문에 대상과 목적이 명확해 원본 프롬프트와 출력 상한을 유지했습니다.")));
+    private static int halfBudget(int maxTokens) {
+        return Math.min(maxTokens, Math.max(300, maxTokens / 2));
     }
 
-    private static boolean isClearSingleRequest(String original, int inputTokens) {
-        String text = original.strip();
-        if ((inputTokens > 20 && text.codePointCount(0, text.length()) > 40) || SENTENCES.split(text).length != 1
-                || COURTESY.matcher(text).find() || HEDGE.matcher(text).find()
-                || LEADING_NOISE.matcher(text).lookingAt() || VAGUE.matcher(text).find()) {
+    private static Result passthrough(Prepared prepared, int originalMax, int budget, boolean clear) {
+        var feedback = new ArrayList<>(prepared.feedback());
+        if (clear) {
+            feedback.add(new Feedback(ALREADY_OPTIMIZED, "형식과 목적이 명확해 추가 구조화를 생략했습니다."));
+        }
+        return new Result(prepared.cleanedText(), budget, new Quality(originalMax == budget ? 100 : 90, 100), feedback);
+    }
+
+    private static boolean isClearSingleRequest(Prepared prepared, Mode mode) {
+        String text = prepared.prose();
+        if (!isConcrete(prepared) || VAGUE.matcher(text).find()
+                || mode != Mode.ADAPTIVE && (text.length() > 40 || !prepared.feedback().isEmpty())) {
             return false;
         }
         var request = CLEAR_REQUEST.matcher(text);
-        if (!request.matches()) {
-            return false;
-        }
-        String subject = request.group("subject").strip();
-        return subject.codePointCount(0, subject.length()) >= 2 && !UNSPECIFIED_SUBJECT.matcher(subject).matches();
+        return !request.matches() || request.group("subject").strip().length() >= 2
+            && !UNSPECIFIED_SUBJECT.matcher(request.group("subject").strip()).matches();
     }
 
+    private static boolean isConcrete(Prepared prepared) {
+        String text = prepared.prose();
+        String comparable = PROTECTED_TOKEN.matcher(text).replaceAll("식별정보");
+        return prepared.sentences().size() == 1 && comparable.codePointCount(0, comparable.length()) <= 60
+            && !BROAD.matcher(text).matches()
+            && !hasExplicitFormat(text) && !PromptDetails.hasTechnicalDetails(text)
+            && (CLEAR_REQUEST.matcher(text).matches() || text.length() > 12 && !requestNeedsStructure(text));
+    }
+
+    private static boolean requestNeedsStructure(String text) {
+        return CODE.matcher(text).find() || DRAFT.matcher(text).find()
+            || EXPLICIT_COMPARISON.matcher(text).find() || OPTIONS.matcher(text).find();
+    }
+
+    private static boolean lookupIsPrimary(List<String> sentences) {
+        return sentences.stream().filter(sentence -> !FORMAT_ONLY.matcher(sentence).matches()
+            && !VAGUE.matcher(sentence).find()).reduce((first, last) -> last)
+            .filter(sentence -> LOOKUP_REQUEST.matcher(sentence).find()).isPresent();
+    }
     private static boolean hasExplicitFormat(String text) {
         return NAMED_FORMAT.matcher(text).find() || OUTPUT_LENGTH.matcher(text).find();
     }
@@ -146,55 +249,22 @@ public final class PromptRules {
         return original.indexOf(96) >= 0 || original.contains("\"") || original.contains("“") || original.contains("‘");
     }
 
-    private static boolean isStructured(String original) {
-        return original.startsWith(Slot.GOAL.heading) && original.contains(Slot.CONSTRAINT.heading)
-            && original.contains(Slot.FORMAT.heading);
-    }
-
-    private Result analyzeProse(String original, int maxTokens, boolean enrich, boolean hasCode) {
-        var feedback = new ArrayList<Feedback>();
-        var route = FAST_ROUTE.matcher(original.strip());
+    private Result analyzeProse(Classified classified, int maxTokens, boolean enrich) {
+        var prepared = classified.prepared();
+        String prose = prepared.prose();
+        boolean hasCode = prepared.input().code().hasCode();
+        var feedback = new ArrayList<>(prepared.feedback());
+        var route = FAST_ROUTE.matcher(String.join(" ", prepared.sentences()));
         if (route.matches()) {
-            String time = route.group("time");
-            return routePrompt(route.group("origin"), route.group("destination"), time, maxTokens);
+            return routePrompt(route.group("origin"), route.group("destination"), route.group("time"), maxTokens, feedback);
         }
-        var directRoute = DIRECT_ROUTE.matcher(original.strip());
+        var directRoute = DIRECT_ROUTE.matcher(prose);
         if (directRoute.matches()) {
-            return routePrompt(directRoute.group("origin"), directRoute.group("destination"), null, maxTokens);
+            return routePrompt(directRoute.group("origin"), directRoute.group("destination"), null, maxTokens, feedback);
         }
-        var unique = new ArrayList<String>();
-        var seen = new LinkedHashSet<String>();
-        boolean courtesyRemoved = false;
-        boolean duplicate = false;
-        for (String raw : SENTENCES.split(original.strip())) {
-            String sentence = raw.strip();
-            boolean protectedContent = PROTECTED_TOKEN.matcher(sentence).find();
-            sentence = LEADING_NOISE.matcher(sentence).replaceFirst("");
-            if (!protectedContent) {
-                sentence = COURTESY.matcher(sentence).replaceAll("").strip();
-                sentence = HEDGE.matcher(sentence).replaceFirst("해줘.");
-            }
-            courtesyRemoved |= !sentence.equals(raw.strip());
-            if (!sentence.isBlank()) {
-                if (seen.add(sentence) || protectedContent) {
-                    unique.add(sentence);
-                } else {
-                    duplicate = true;
-                }
-            }
-        }
-        if (unique.isEmpty() && !hasCode) {
-            unique.add(original.strip());
-            courtesyRemoved = false;
-        }
-        if (courtesyRemoved) {
-            feedback.add(new Feedback(BOILERPLATE_REMOVED, "인사말 또는 완곡 표현을 정리했습니다."));
-        }
-        if (duplicate) {
-            feedback.add(new Feedback(REDUNDANCY_DETECTED, "반복된 문장을 한 번만 남겼습니다."));
-        }
-
-        boolean broad = unique.stream().allMatch(sentence -> sentence.length() <= 12 || BROAD.matcher(sentence).matches());
+        var unique = prepared.sentences();
+        boolean courtesyRemoved = feedback.stream().anyMatch(item -> item.type() == BOILERPLATE_REMOVED);
+        boolean duplicate = feedback.stream().anyMatch(item -> item.type() == REDUNDANCY_DETECTED);        boolean broad = unique.stream().allMatch(sentence -> sentence.length() <= 12 || BROAD.matcher(sentence).matches());
         boolean vague = unique.stream().anyMatch(sentence -> VAGUE.matcher(sentence).find());
         if (broad) {
             feedback.add(new Feedback(BROAD_REQUEST, "대상과 원하는 결과를 구체적으로 지정해 주세요."));
@@ -231,8 +301,8 @@ public final class PromptRules {
 
         String cleaned = String.join("\n", unique);
         boolean explicitFormat = !formats.isEmpty();
-        boolean architectureRequest = PromptDetails.requestsArchitecture(cleaned);
-        var intent = classifyIntent(cleaned, architectureRequest, hasCode);
+        boolean architectureRequest = classified.architecture();
+        var intent = classified.intent();
         String defaultFormat = null;
         if (!explicitFormat && (enrich || architectureRequest || hasCode)) {
             defaultFormat = intent.format;
@@ -252,21 +322,31 @@ public final class PromptRules {
             var goals = List.copyOf(slots.get(Slot.GOAL));
             var audience = goals.stream().filter(goal -> AUDIENCE.matcher(goal).find()).toList();
             var objectives = goals.stream().filter(goal -> !audience.contains(goal)).toList();
-            var details = PromptDetails.extract(cleaned, objectives, unique, intent.title, architectureRequest);
+            var details = PromptDetails.extract(cleaned, objectives, unique, intent.title, architectureRequest,
+                prepared.input().code().blocks());
             var conditions = slots.get(Slot.CONSTRAINT);
             conditions.removeIf(condition -> details.represented().contains(condition) || details.constraints().stream()
                 .anyMatch(extracted -> extracted.endsWith(": " + condition)));
             conditions.replaceAll(PromptDetails::requirement);
             conditions.addAll(0, details.constraints());
             conditions.addAll(lengths);
-            for (String goal : objectives) {
-                if (!details.represented().contains(goal) && conditions.stream().noneMatch(condition -> condition.endsWith(goal))) {
-                    conditions.add("요청 맥락: " + goal);
-                }
-            }
             slots.get(Slot.GOAL).clear();
             slots.get(Slot.GOAL).add(details.refundGuide() ? details.purpose() : "목적: " + details.purpose());
             audience.forEach(goal -> slots.get(Slot.GOAL).add("대상: " + goal));
+            for (String goal : objectives) {
+                var output = POLITE_FORMAT.matcher(goal);
+                String topic = PromptDetails.requirement(goal);
+                String subject = topic.replaceFirst("(?:의|\\s+)(?:\\s*)원인(?:을|이)?$", "").strip();
+                if (details.represented().contains(goal) || topic.isBlank()
+                        || conditions.stream().anyMatch(condition -> condition.endsWith(topic))) {
+                    continue;
+                }
+                if (output.find()) {
+                    slots.get(Slot.GOAL).add("출력 요청: " + output.group("output"));
+                } else if (!details.purpose().contains(subject)) {
+                    slots.get(Slot.GOAL).add("배경: " + (topic.equals(goal.replaceFirst("[.!?。！？]+$", "")) ? goal : topic));
+                }
+            }
             boolean concise = !hasExplicitDetail(cleaned);
             if (concise) {
                 conditions.add(details.refundGuide() ? PromptDetails.REFUND_FOCUS : CONCISE);
@@ -305,7 +385,7 @@ public final class PromptRules {
         return new Result(optimized, optimizedMax, new Quality(before, after), feedback);
     }
 
-    private static Result routePrompt(String origin, String destination, String time, int maxTokens) {
+    private static Result routePrompt(String origin, String destination, String time, int maxTokens, List<Feedback> feedback) {
         var constraints = new ArrayList<String>();
         if (time != null) {
             constraints.add("출발 시각: " + (normalizedTime(time).isEmpty() ? time : normalizedTime(time) + " (" + time + ")") + " 퇴근 후");
@@ -328,20 +408,16 @@ public final class PromptRules {
             List.of(new Feedback(CONTEXT_REORDERED, "이동 목적과 출발·도착 조건을 추출했습니다.")));
     }
 
-    private static Intent classifyIntent(String text, boolean architectureRequest, boolean hasCode) {
-        if (architectureRequest) {
-            return Intent.GENERATION_DRAFT;
-        }
-        if (CODE.matcher(text).find()) {
+    private static Intent classifyIntent(String text, boolean hasCode, boolean lookup) {
+        if (hasCode || CODE.matcher(text).find()) {
             return Intent.ANALYSIS_DEBUG;
-        }
-        if (DRAFT.matcher(text).find()) {
-            return Intent.GENERATION_DRAFT;
         }
         if (EXPLICIT_COMPARISON.matcher(text).find()) {
             return Intent.COMPARISON_DECISION;
         }
-        if (SUMMARY.matcher(text).find()) {
+        if (!lookup && (DRAFT.matcher(text).find() || PromptDetails.requestsArchitecture(text))) {
+            return Intent.GENERATION_DRAFT;
+        }        if (SUMMARY.matcher(text).find()) {
             return Intent.SUMMARY_EXTRACT;
         }
         if (OPTIONS.matcher(text).find()) {
@@ -350,7 +426,7 @@ public final class PromptRules {
         return hasCode ? Intent.ANALYSIS_DEBUG : Intent.GENERATION_DRAFT;
     }
 
-    private enum Intent {
+    public enum Intent {
         ANALYSIS_DEBUG("원인 분석 및 해결 방안 도출", "구성: 1) 발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"),
         COMPARISON_DECISION("비교 및 추천", RANKED_OPTIONS),
         SUMMARY_EXTRACT("핵심 요약", "구성: 핵심 요약 불릿 포인트 (최대 5개 항목)"),
@@ -462,6 +538,13 @@ public final class PromptRules {
         }
     }
 
+    public record ProtectedPrompt(String protectedText, CodeBlockPreservingOptimizer.SeparatedPrompt code) {}
+
+    public record Prepared(ProtectedPrompt input, String cleanedText, String prose, List<String> sentences,
+                           List<Feedback> feedback) {}
+
+    public record Classified(Prepared prepared, Intent intent, boolean architecture, TaskComplexity complexity,
+                             int inputTokens) {}
     public record Result(String prompt, int maxTokens, Quality quality, List<Feedback> feedback) {
         public Result {
             feedback = List.copyOf(feedback);

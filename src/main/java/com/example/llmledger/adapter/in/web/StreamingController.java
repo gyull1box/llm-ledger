@@ -128,11 +128,10 @@ public final class StreamingController {
             }
             String reviewedAction = "structured-preview\n" + privacyAction;
             var review = PiiGuardService.review(userId, requestId, reviewedAction, input, null);
-            var masked = review == null ? input : review.maskedInput();
-            String maskedPrompt = masked.messages().getFirst().content();
+            String prompt = input.messages().getFirst().content();
             var optimization = quotePlanner == null
-                ? new ModelQuotePlanner.ReviewOptimization(PromptOptimization.legacyPreview(maskedPrompt, maxTokens), null)
-                : quotePlanner.review(request.model(), maskedPrompt, maxTokens);
+                ? new ModelQuotePlanner.ReviewOptimization(PromptOptimization.legacyPreview(prompt, maxTokens), null)
+                : quotePlanner.review(request.model(), prompt, maxTokens);
             var optimized = optimization.result();
             plannedInput = ChatInput.text(optimized.prompt());
             maxTokens = optimized.maxTokens();
