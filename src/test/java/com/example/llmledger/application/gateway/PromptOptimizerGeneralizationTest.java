@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.example.llmledger.domain.preflight.PromptRules;
+import com.example.llmledger.domain.preflight.FeedbackType;
 import com.example.llmledger.domain.pricing.LlmProvider;
 import com.example.llmledger.domain.pricing.ModelTariff;
 import java.util.List;
@@ -145,7 +146,7 @@ class PromptOptimizerGeneralizationTest {
         var planner = new ModelQuotePlanner(new ModelPricingRegistry(new ModelPricingProperties("test-v1", List.of(
             new ModelTariff("claude-3-7-sonnet", LlmProvider.ANTHROPIC, 3000, 15000, 300),
             new ModelTariff("claude-3-5-haiku", LlmProvider.ANTHROPIC, 800, 4000, 80)))));
-        var comparison = planner.previewComparison("claude-3-7-sonnet", prompt, 800, optimized);
+        var comparison = planner.review("claude-3-7-sonnet", prompt, 800).comparison();
         var baseline = comparison.baselineOriginal();
         var lowerModel = comparison.options().getFirst();
         var sameModel = comparison.options().getLast();
@@ -161,6 +162,61 @@ class PromptOptimizerGeneralizationTest {
             assertEquals(baseline.totalEstimatedCredits() - option.estimate().totalEstimatedCredits(), option.savedCredits());
             assertTrue(Double.parseDouble(option.savingRate().replace("%", "")) > 0.0);
         }
+    }
+
+    @Test
+    void refusesAConfiguredLightModelWhenItWouldReverseTheOptionOrder() {
+        var calculator = new CostComparisonCalculator();
+        var original = new ModelTariff("original", LlmProvider.OPENAI, 2, 10, 0);
+        var expensiveLight = new ModelTariff("light", LlmProvider.OPENAI, 5, 20, 0);
+        var comparison = calculator.calculate(original, expensiveLight, 100, 100, 50, 50);
+        assertFalse(comparison.options().getFirst().selectable());
+        assertEquals(600L, comparison.options().getLast().estimate().totalEstimatedCredits());
+    }
+
+    @Test
+    void fallsBackWhenOnlyOneExtraCreditWouldBeSpent() {
+        var tariff = new ModelTariff("original", LlmProvider.OPENAI, 1, 1, 0);
+        var calculator = new CostComparisonCalculator();
+        var comparison = calculator.calculate(tariff, null, 10, 50, 11, 50);
+        assertEquals(comparison.baselineOriginal(), comparison.options().getLast().estimate());
+        assertEquals(0L, comparison.options().getLast().savedCredits());
+    }
+
+    @Test
+    void preservesAnAlreadyClearPaymentSummaryWithoutInflatingCost() {
+        String prompt = "홍길동, 125000원 결제 내용을 요약해줘";
+        assertEquals(prompt, optimizer.analyze(prompt, 800).prompt());
+        var planner = new ModelQuotePlanner(new ModelPricingRegistry(new ModelPricingProperties("test-v1", List.of(
+            new ModelTariff("gpt-4o", LlmProvider.OPENAI, 2500, 10000, 0),
+            new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 0)))));
+        try (var session = new PiiMaskingSession(ChatInput.text(prompt))) {
+            String original = session.maskedInput().messages().getFirst().content();
+            var review = planner.review("gpt-4o", original, 800);
+            assertEquals(original, review.result().prompt());
+            assertEquals(800, review.result().maxTokens());
+            assertFalse(review.result().prompt().contains("###"));
+            assertFalse(review.result().prompt().contains("- 형식:"));
+            assertTrue(review.result().feedback().stream().anyMatch(item -> item.type() == FeedbackType.ALREADY_OPTIMIZED));
+            var comparison = review.comparison();
+            for (var option : comparison.options()) {
+                assertTrue(option.estimate().totalEstimatedCredits() <= comparison.baselineOriginal().totalEstimatedCredits());
+                assertEquals(0L, option.savedCredits());
+            }
+        }
+    }
+
+    @Test
+    void extractsNamedFormatsWithoutCopyingTheSummaryRequestIntoTheFormatSection() {
+        String task = "지난 분기 운영위원회 회의에서 확정한 출시 일정과 담당자의 인수인계 내용을 요약해줘.";
+        String implicit = formatSection(optimizer.analyze(task, 800).prompt());
+        assertEquals("### 3. 출력 형식\n- 구성: 핵심 요약 불릿 포인트 (최대 5개 항목)", implicit);
+        String explicit = formatSection(optimizer.analyze(task + " 승인 날짜와 결과를 JSON으로 정리해줘.", 800).prompt());
+        assertEquals("### 3. 출력 형식\n- 형식: JSON", explicit);
+    }
+
+    private static String formatSection(String prompt) {
+        return prompt.substring(prompt.indexOf("### 3. 출력 형식"));
     }
 
     private String optimize(String original) {

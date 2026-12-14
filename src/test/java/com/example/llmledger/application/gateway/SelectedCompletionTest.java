@@ -79,7 +79,7 @@ class SelectedCompletionTest {
     void lowComplexitySelectionUsesStoredOptimizedPlanAndDeclineUsesOriginal() {
         var execution = execution(false);
         String prompt = "안녕하세요. 회의록을 요약해줘. 팀은 회의 자료를 읽었습니다. 팀은 회의 자료를 읽었습니다. 감사합니다.";
-        var selected = preflight.analyze(user, prompt, 100, SONNET).flatMap(quote -> {
+        var selected = preflight.analyze(user, prompt, 800, SONNET).flatMap(quote -> {
             assertEquals(TaskComplexity.LOW, quote.complexity());
             assertEquals(Id.OPT_1_MODEL_AND_PROMPT, quote.recommendedOptionId());
             assertTrue(persisted.get(quote.quoteId()).contains("\"optionId\":\"OPT_1_MODEL_AND_PROMPT\""));
@@ -87,7 +87,7 @@ class SelectedCompletionTest {
         }).flatMapMany(CompletionExecution.Run::output);
         StepVerifier.create(selected).expectNext("hello").expectComplete().verify(TIMEOUT);
 
-        var declined = preflight.analyze(user, prompt, 100, SONNET)
+        var declined = preflight.analyze(user, prompt, 800, SONNET)
             .flatMap(quote -> execution.resolve(command(quote, null, false))).flatMapMany(CompletionExecution.Run::output);
         StepVerifier.create(declined).expectNext("hello").expectComplete().verify(TIMEOUT);
 
@@ -126,13 +126,13 @@ class SelectedCompletionTest {
     void acceptsQuoteOptionOverHttpAndRejectsAnotherUsersQuote() {
         var client = WebTestClient.bindToController(new PromptAnalysisController(preflight),
             new StreamingController(null, execution(false))).build();
-        String prompt = "회의 내용을 요약해줘.";
+        String prompt = "안녕하세요! 회의 내용을 요약해줘.";
         var quote = client.post().uri("/v1/chat/analyze").header("X-User-Id", user.toString())
-            .contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("model", SONNET, "prompt", prompt, "max_tokens", 100))
+            .contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("model", SONNET, "prompt", prompt, "max_tokens", 800))
             .exchange().expectStatus().isOk().expectBody(PromptQuote.class).returnResult().getResponseBody();
         assertTrue(quote != null && quote.recommendedOptionId() == Id.OPT_1_MODEL_AND_PROMPT);
 
-        var body = Map.of("model", SONNET, "messages", ChatInput.text(prompt).messages(), "max_tokens", 100,
+        var body = Map.of("model", SONNET, "messages", ChatInput.text(prompt).messages(), "max_tokens", 800,
             "stream", false, "cache", false, "quoteId", quote.quoteId(), "selectedOptionId", "OPT_1_MODEL_AND_PROMPT");
         client.post().uri("/v1/chat/completions").header("X-User-Id", UUID.randomUUID().toString())
             .header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)

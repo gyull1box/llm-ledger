@@ -1,7 +1,8 @@
 package com.example.llmledger.adapter.in.web;
 
 import com.example.llmledger.application.gateway.Gateway;
-import com.example.llmledger.domain.preflight.PromptRules;
+import com.example.llmledger.application.gateway.PromptOptimization;
+import com.example.llmledger.domain.preflight.PromptQuote;
 import com.example.llmledger.application.gateway.CompletionExecution;
 import com.example.llmledger.application.gateway.ModelQuotePlanner;
 import com.example.llmledger.domain.preflight.CostComparison;
@@ -129,7 +130,10 @@ public final class StreamingController {
             var review = PiiGuardService.review(userId, requestId, reviewedAction, input, null);
             var masked = review == null ? input : review.maskedInput();
             String maskedPrompt = masked.messages().getFirst().content();
-            var optimized = new PromptRules().analyze(maskedPrompt, maxTokens);
+            var optimization = quotePlanner == null
+                ? new ModelQuotePlanner.ReviewOptimization(PromptOptimization.legacyPreview(maskedPrompt, maxTokens), null)
+                : quotePlanner.review(request.model(), maskedPrompt, maxTokens);
+            var optimized = optimization.result();
             plannedInput = ChatInput.text(optimized.prompt());
             maxTokens = optimized.maxTokens();
             boolean approvalMissing = review != null && (approval == null
@@ -139,12 +143,9 @@ public final class StreamingController {
                     : execution.estimateHold(request.model(), plannedInput, maxTokens);
                 String message = approvalMissing && approval != null
                     ? "이전 승인을 사용할 수 없습니다. 새 미리보기를 확인해 주세요." : null;
-                String comparisonModel = "gateway".equals(request.model()) ? "gpt-4o" : request.model();
-                var comparison = quotePlanner == null ? null
-                    : quotePlanner.previewComparison(comparisonModel, maskedPrompt, request.maxTokens(), optimized);
                 return Mono.just(ResponseEntity.status(review == null ? HttpStatus.OK : HttpStatus.PRECONDITION_REQUIRED)
                     .cacheControl(org.springframework.http.CacheControl.noStore())
-                    .body(new CompletionReview(plannedInput, review, credits, message, comparison)));
+                    .body(new CompletionReview(plannedInput, review, credits, message, optimization.comparison(), optimized.feedback())));
             }
             cache = cache && review == null;
         } else {
@@ -265,7 +266,8 @@ public final class StreamingController {
                                   List<PrivacyOption> options) {}
     public record CompletionReview(ChatInput maskedInput, PiiGuardService.Review review, long estimatedHoldCredits,
                                    String message,
-                                   @JsonInclude(JsonInclude.Include.NON_NULL) CostComparison costComparison) {}
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) CostComparison costComparison,
+                                   List<PromptQuote.Feedback> feedback) {}
 
     public record PrivacyOption(String id, String label) {}
 

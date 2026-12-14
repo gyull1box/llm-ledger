@@ -22,6 +22,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
@@ -76,12 +78,65 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
-    void reportsBroadRequestWithoutReducingBudget() {
+    void reportsBroadShortRequestAndAppliesTheCompactBudget() {
         var quote = analyze("정리해줘. 알아서.", 1500, (user, input) -> Mono.empty());
 
         assertTrue(types(quote).containsAll(List.of(FeedbackType.BROAD_REQUEST, FeedbackType.MISSING_CONSTRAINTS)));
-        assertEquals(1500, quote.optimizedMaxTokens());
-        assertEquals(0, quote.estimate().savedTokens());
+        assertEquals(750, quote.optimizedMaxTokens());
+        assertTrue(quote.structuredOptimizedPrompt().startsWith("[요청]"));
+        assertTrue(quote.estimate().savedTokens() > 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "신입 온보딩 작성해줘", "주간 회의록 정리해줘", "주문 조회 SQL 짜줘",
+        "NullPointerException 원인 알려줘", "고객 사과 메일 초안 써줘", "Redis 캐시 전략 추천해줘"
+    })
+    void keepsShortPromptsWithinTheBaselineAtOrdinaryAndVerySmallBudgets(String prompt) {
+        var shortQuote = meteredAnalysis(prompt, 800);
+        assertTrue(shortQuote.estimate().originalInputTokens() <= 25);
+        assertFalse(shortQuote.structuredOptimizedPrompt().contains("###"));
+        if (prompt.equals("주간 회의록 정리해줘")) {
+            assertEquals(prompt, shortQuote.structuredOptimizedPrompt());
+            assertEquals(800, shortQuote.optimizedMaxTokens());
+            assertTrue(types(shortQuote).contains(FeedbackType.ALREADY_OPTIMIZED));
+        } else {
+            assertTrue(shortQuote.structuredOptimizedPrompt().startsWith("[요청] " + prompt));
+            assertEquals(400, shortQuote.optimizedMaxTokens());
+        }
+
+        var limitedQuote = meteredAnalysis(prompt, 50);
+        assertEquals(prompt, limitedQuote.structuredOptimizedPrompt());
+        assertEquals(50, limitedQuote.optimizedMaxTokens());
+        assertTrue(types(limitedQuote).contains(FeedbackType.ALREADY_OPTIMIZED));
+        assertFalse(limitedQuote.recommendations().getFirst().selectable());
+        for (var option : limitedQuote.costComparison().options()) {
+            assertEquals(0L, option.savedCredits());
+            assertEquals("0.0%", option.savingRate());
+            assertEquals(limitedQuote.costComparison().baselineOriginal(), option.estimate());
+        }
+        assertEquals(prompt, limitedQuote.recommendations().get(1).plan().prompt());
+        assertEquals(50, limitedQuote.recommendations().get(1).plan().maxTokens());
+
+        for (var quote : List.of(shortQuote, limitedQuote)) {
+            long baseline = quote.costComparison().baselineOriginal().totalEstimatedCredits();
+            var options = quote.costComparison().options();
+            long promptOnly = options.getLast().estimate().totalEstimatedCredits();
+            assertTrue(promptOnly <= baseline);
+            var modelAndPrompt = options.getFirst().estimate();
+            if (modelAndPrompt != null) {
+                assertTrue(modelAndPrompt.totalEstimatedCredits() <= promptOnly);
+            }
+            assertTrue(options.stream().allMatch(option -> option.savedCredits() >= 0));
+        }
+    }
+
+    private PromptQuote meteredAnalysis(String prompt, int maxTokens) {
+        return client((user, input) -> Mono.empty())
+            .post().uri("/v1/chat/analyze").header("X-User-Id", USER.toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(Map.of("prompt", prompt, "model", "gpt-4o", "max_tokens", maxTokens))
+            .exchange().expectStatus().isOk().expectBody(PromptQuote.class).returnResult().getResponseBody();
     }
 
     @Test

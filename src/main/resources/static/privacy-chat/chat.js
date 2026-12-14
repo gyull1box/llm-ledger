@@ -93,7 +93,7 @@ function updateControls() {
   }
   byId("send").disabled = draftLocked;
   byId("load-example").disabled = draftLocked;
-  for (const id of ["edit-masked", "edit", "cancel"]) {
+  for (const id of ["edit-masked", "edit"]) {
     byId(id).disabled = busy;
   }
   byId("approve").disabled = busy || [...choices.values()].some(({ mode }) => mode.value !== "keep");
@@ -201,13 +201,13 @@ function renderCostComparison(comparison) {
     + ") · 출력 상한 " + creditFormatter.format(baseline.outputTokens) + " 토큰 ("
     + credits(baseline.outputEstimatedCredits) + ")";
 
-  for (const { optionId, estimate, savingBreakdown, savedCredits, savingRate } of comparison.options) {
+  for (const { optionId, estimate, selectable, savingBreakdown, savedCredits, savingRate } of comparison.options) {
     const row = rows.insertRow();
     const heading = document.createElement("th");
     heading.scope = "row";
     heading.textContent = optionId === "OPT_1_MODEL_AND_PROMPT" ? "OPT_1 · 모델 + 프롬프트" : "OPT_2 · 프롬프트";
     row.append(heading);
-    if (estimate) {
+    if (selectable && estimate) {
       const model = document.createElement("small");
       model.textContent = estimate.model;
       heading.append(model);
@@ -233,7 +233,7 @@ function renderCostComparison(comparison) {
       detail.className = "cost-breakdown";
       const cell = detail.insertCell();
       cell.colSpan = 4;
-      if (estimate) {
+      if (selectable && estimate) {
         const savings = document.createElement("span");
         savings.className = "cost-savings";
         const previous = baseline.totalEstimatedCredits;
@@ -284,6 +284,8 @@ async function execute(request, approvalId, reviewOnly = false) {
       status.textContent = data.message ?? (details
         ? "마스킹 결과와 예상 최대 크레딧을 확인하세요."
         : "민감정보 감지 항목이 없습니다. 예상 최대 크레딧을 확인하세요.");
+      const retained = data.feedback?.find((item) => item.type === "ALREADY_OPTIMIZED");
+      if (retained) status.textContent += " " + retained.message;
       const estimate = byId("estimated-hold");
       estimate.hidden = quote == null;
       if (quote != null) estimate.textContent = "예상 최대 " + creditFormatter.format(quote)
@@ -394,5 +396,4 @@ byId("edit-masked").addEventListener("click", () => {
   returnToDraft("선택한 내용을 편집창에 넣었습니다. 메시지를 확인한 뒤 다시 보내세요.", preview.textContent);
 });
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
-byId("cancel").addEventListener("click", () => returnToDraft("요청 검토를 취소했습니다."));
 byId("prompt").addEventListener("input", () => returnToDraft("메시지가 변경되어 이전 검토를 취소했습니다. 다시 검토해 주세요."));

@@ -19,7 +19,6 @@ public final class PromptRules {
     private static final Pattern VAGUE = Pattern.compile("너무\\s*길지\\s*않게|적당히|알아서|자세히|대충");
     private static final Pattern SHORT_LIMIT = Pattern.compile("너무\\s*길지\\s*않게");
     private static final Pattern BROAD = Pattern.compile("^(?:정리|요약|설명)(?:\\s*좀)?\\s*해\\s*줘[.!?]*$|.+(?:한|할)\\s*거\\s*해\\s*줘[.!?]*$");
-    private static final Pattern FORM = Pattern.compile("표로|마크다운|목록|항목|체크리스트|JSON|CSV|출력\\s*형식|요약|분량", Pattern.CASE_INSENSITIVE);
     private static final Pattern CONSTRAINT = Pattern.compile("반드시|필수|꼭|영업일|제외|이내|제한|금지|이하|이상|충돌|겹치|정합성|신경|길이|분량");
     private static final Pattern AUDIENCE = Pattern.compile("읽을|볼\\s*거|볼거|대상|독자");
     private static final Pattern ITEM_LIMIT = Pattern.compile("(\\d{1,3})\\s*(?:개\\s*)?항목\\s*(?:이내|이하)");
@@ -33,9 +32,18 @@ public final class PromptRules {
         "^(?<origin>[^.!?\\r\\n]{1,80}?)에서\\s*(?<destination>[^.!?\\r\\n]{1,80}?)까지\\s*"
             + "(?:가는\\s*)?(?:가장\\s*)?빠른\\s*(?:이동\\s*)?경로(?:를)?\\s*(?:추천|알려)\\s*(?:해\\s*줘|줘)[.!?]?$");
     private static final Pattern CLOCK = Pattern.compile("(오전|오후)\\s*(\\d{1,2})시(?:\\s*(\\d{1,2})분)?");
-    private static final Pattern EXPLICIT_FORMAT = Pattern.compile(
-        "표(?:로|\\s*형식)|마크다운|목록|불릿|JSON|CSV|출력\\s*형식|\\d+\\s*(?:줄|항목|자|개|토큰)",
-        Pattern.CASE_INSENSITIVE);
+    private static final Pattern NAMED_FORMAT = Pattern.compile(
+        "(?<![가-힣])(?<name>표|테이블|리스트|불릿|목록|코드)(?=으?로|만|\\s*(?:형식|블록|형태|[.!?。！？]|$))"
+            + "|(?<![A-Za-z0-9_])(?<literal>JSON|CSV|마크다운)(?![A-Za-z0-9_])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern OUTPUT_LENGTH = Pattern.compile(
+        "(?:최대\\s*)?\\d{1,4}\\s*(?:개\\s*항목|항목|줄|문장|자|개|토큰)\\s*(?:이내|이하|미만)");
+    private static final Pattern FORMAT_ONLY = Pattern.compile(
+        "(?:표|테이블|리스트|불릿|목록|코드|JSON|CSV|마크다운)(?:\\s*형식)?(?:으?로|만)\\s*"
+            + "(?:정리|요약|출력|작성|제공|응답)해\\s*(?:줘(?:요)?|주세요)[.!?。！？]*$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLEAR_REQUEST = Pattern.compile(
+        "(?<subject>.+?)\\s*(?:요약|정리|번역|설명|계산)해\\s*(?:줘(?:요)?|주세요)[.!?。！？]*$");
+    private static final Pattern UNSPECIFIED_SUBJECT = Pattern.compile(
+        "(?:(?:이|그|저)\\s*|(?:위|아래)(?:의)?\\s*)?(?:내용|자료|문서|텍스트|이것|이거|그것|그거)[을를]?");
     private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|트러블슈팅|중복\\s*실행|리뷰|코드|왜");
     private static final Pattern DRAFT = Pattern.compile("초안|문자|메일|안내문|작성|기획");
     private static final Pattern LEADING_NOISE = Pattern.compile(
@@ -50,6 +58,9 @@ public final class PromptRules {
     private static final int CONCISE_REFUND_GUIDE_MAX_TOKENS = 640;
 
     public Result analyze(String original, int maxTokens) {
+        if (!preservesLayout(original) && isClearSingleRequest(original, Integer.MAX_VALUE)) {
+            return alreadyOptimized(original, maxTokens);
+        }
         return analyze(original, maxTokens, true);
     }
 
@@ -57,14 +68,70 @@ public final class PromptRules {
         return analyze(original, maxTokens, false);
     }
 
+    public Result adaptive(String original, int maxTokens, int inputTokens) {
+        if (preservesLayout(original)) {
+            return analyze(original, maxTokens);
+        }
+        if (isClearSingleRequest(original, inputTokens)) {
+            return alreadyOptimized(original, maxTokens);
+        }
+        if (inputTokens <= 25) {
+            var diagnosis = analyze(original, maxTokens, false);
+            var feedback = new ArrayList<>(diagnosis.feedback().stream()
+                .filter(item -> item.type() == BROAD_REQUEST || item.type() == MISSING_CONSTRAINTS).toList());
+            feedback.add(new Feedback(CONTEXT_REORDERED, "짧은 요청에 맞춰 간결한 지시를 적용했습니다."));
+            boolean explicit = hasExplicitFormat(original) || hasExplicitDetail(original) || original.contains("서론");
+            if (explicit) {
+                return new Result("[요청] " + original.strip(), diagnosis.maxTokens(), diagnosis.quality(), feedback);
+            }
+            var concise = SUMMARY.matcher(original).find() ? "서론 제외, 핵심 5개 이내" : "서론 제외, 핵심만";
+            int budget = Math.min(maxTokens, Math.max(300, maxTokens / 2));
+            return new Result("[요청] " + original.strip() + "\n[제약] " + concise, budget, diagnosis.quality(), feedback);
+        }
+        var result = analyze(original, maxTokens);
+        if (result.maxTokens() == maxTokens && result.prompt().startsWith(Slot.GOAL.heading)
+                && result.prompt().contains(CONCISE) && !hasExplicitFormat(original)
+                && result.feedback().stream().noneMatch(item -> item.type() == BROAD_REQUEST || item.type() == MISSING_CONSTRAINTS)) {
+            int budget = Math.min(maxTokens, Math.max(300, maxTokens * 4 / 5));
+            return new Result(result.prompt(), budget, result.quality(), result.feedback());
+        }
+        return result;
+    }
+
+    private static Result alreadyOptimized(String original, int maxTokens) {
+        return new Result(original, maxTokens, new Quality(100, 100), List.of(
+            new Feedback(ALREADY_OPTIMIZED, "단문에 대상과 목적이 명확해 원본 프롬프트와 출력 상한을 유지했습니다.")));
+    }
+
+    private static boolean isClearSingleRequest(String original, int inputTokens) {
+        String text = original.strip();
+        if ((inputTokens > 20 && text.codePointCount(0, text.length()) > 40) || SENTENCES.split(text).length != 1
+                || COURTESY.matcher(text).find() || HEDGE.matcher(text).find()
+                || LEADING_NOISE.matcher(text).lookingAt() || VAGUE.matcher(text).find()) {
+            return false;
+        }
+        var request = CLEAR_REQUEST.matcher(text);
+        if (!request.matches()) {
+            return false;
+        }
+        String subject = request.group("subject").strip();
+        return subject.codePointCount(0, subject.length()) >= 2 && !UNSPECIFIED_SUBJECT.matcher(subject).matches();
+    }
+
+    private static boolean hasExplicitFormat(String text) {
+        return NAMED_FORMAT.matcher(text).find() || OUTPUT_LENGTH.matcher(text).find();
+    }
+
+    private static boolean preservesLayout(String original) {
+        return original.indexOf(96) >= 0 || original.contains("\"") || original.contains("“") || original.contains("‘")
+            || original.startsWith(Slot.GOAL.heading) && original.contains(Slot.CONSTRAINT.heading)
+                && original.contains(Slot.FORMAT.heading);
+    }
+
     private Result analyze(String original, int maxTokens, boolean enrich) {
         var feedback = new ArrayList<Feedback>();
         // Protected code and quoted literals retain their source layout.
-        if (original.indexOf(96) >= 0 || original.contains("\"") || original.contains("“") || original.contains("‘")) {
-            return new Result(original, maxTokens, new Quality(100, 100), List.of());
-        }
-        if (original.startsWith(Slot.GOAL.heading) && original.contains(Slot.CONSTRAINT.heading)
-                && original.contains(Slot.FORMAT.heading)) {
+        if (preservesLayout(original)) {
             return new Result(original, maxTokens, new Quality(100, 100), List.of());
         }
         var route = FAST_ROUTE.matcher(original.strip());
@@ -125,21 +192,34 @@ public final class PromptRules {
             slots.put(slot, new ArrayList<>());
         }
 
+        var formats = new LinkedHashSet<String>();
+        var lengths = new LinkedHashSet<String>();
         for (String sentence : unique) {
             if (lengthSuggestion && isStandaloneLengthHint(sentence)) {
-                slots.get(Slot.FORMAT).add(SUGGESTED_LIMIT);
+                formats.add(SUGGESTED_LIMIT);
             } else {
-                slots.get(classify(sentence)).add(sentence);
+                if (!FORMAT_ONLY.matcher(sentence).matches()) {
+                    slots.get(classify(sentence)).add(sentence);
+                }
+                var format = NAMED_FORMAT.matcher(sentence);
+                while (format.find()) {
+                    formats.add("형식: " + (format.group("name") == null ? format.group("literal") : format.group("name")));
+                }
+                OUTPUT_LENGTH.matcher(sentence).results().forEach(limit -> lengths.add("분량: " + limit.group().strip()));
             }
         }
+        slots.get(Slot.FORMAT).addAll(formats);
 
         String cleaned = String.join("\n", unique);
-        boolean explicitFormat = EXPLICIT_FORMAT.matcher(cleaned).find() || lengthSuggestion;
+        boolean explicitFormat = !formats.isEmpty();
         boolean architectureRequest = PromptDetails.requestsArchitecture(cleaned);
         var intent = classifyIntent(cleaned, architectureRequest);
         String defaultFormat = null;
         if (!explicitFormat && (enrich || architectureRequest)) {
             defaultFormat = architectureRequest ? PromptDetails.ARCHITECTURE_FORMAT : intent.format;
+            if (intent == Intent.SUMMARY_EXTRACT && !lengths.isEmpty()) {
+                defaultFormat = "구성: 핵심 요약 불릿 포인트";
+            }
         }
         boolean structured = unique.size() > 1 || lengthSuggestion || defaultFormat != null || explicitFormat
             || PromptDetails.hasTechnicalDetails(cleaned);
@@ -154,6 +234,7 @@ public final class PromptRules {
                 .anyMatch(extracted -> extracted.endsWith(": " + condition)));
             conditions.replaceAll(PromptDetails::requirement);
             conditions.addAll(0, details.constraints());
+            conditions.addAll(lengths);
             for (String goal : objectives) {
                 if (!details.represented().contains(goal) && conditions.stream().noneMatch(condition -> condition.endsWith(goal))) {
                     conditions.add("요청 맥락: " + goal);
@@ -162,7 +243,6 @@ public final class PromptRules {
             slots.get(Slot.GOAL).clear();
             slots.get(Slot.GOAL).add(details.refundGuide() ? details.purpose() : "목적: " + details.purpose());
             audience.forEach(goal -> slots.get(Slot.GOAL).add("대상: " + goal));
-            slots.get(Slot.FORMAT).removeAll(details.represented());
             boolean concise = !hasExplicitDetail(cleaned);
             if (concise) {
                 conditions.add(details.refundGuide() ? PromptDetails.REFUND_FOCUS : CONCISE);
@@ -187,7 +267,7 @@ public final class PromptRules {
             VAGUE.matcher(sentence).find() && !(lengthSuggestion && isStandaloneLengthHint(sentence)));
         int optimizedMax = maxTokens;
         if (!unresolved) {
-            int itemLimit = lengthSuggestion ? 10 : explicitLimit(slots);
+            int itemLimit = lengthSuggestion ? 10 : explicitLimit(unique);
             if (itemLimit > 0) {
                 optimizedMax = Math.min(maxTokens, Math.max(256, itemLimit * 80));
             } else if (conciseRefundGuide && unique.stream().noneMatch(PromptRules::hasConflictingLimit)) {
@@ -301,15 +381,12 @@ public final class PromptRules {
         if (CONSTRAINT.matcher(sentence).find() && !ITEM_LIMIT.matcher(sentence).find()) {
             return Slot.CONSTRAINT;
         }
-        if (FORM.matcher(sentence).find() || VAGUE.matcher(sentence).find()) {
-            return Slot.FORMAT;
-        }
         return Slot.GOAL;
     }
 
-    private static int explicitLimit(EnumMap<Slot, List<String>> slots) {
+    private static int explicitLimit(List<String> sentences) {
         var counts = new LinkedHashSet<Integer>();
-        for (var sentence : slots.get(Slot.FORMAT)) {
+        for (var sentence : sentences) {
             var matcher = ITEM_LIMIT.matcher(sentence);
             while (matcher.find()) {
                 counts.add(Integer.parseInt(matcher.group(1)));

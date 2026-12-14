@@ -4,13 +4,10 @@ import com.example.llmledger.application.port.PromptHistory;
 import com.example.llmledger.application.port.PromptQuotes;
 import com.example.llmledger.domain.preflight.FeedbackType;
 import com.example.llmledger.domain.preflight.PromptQuote;
-import com.example.llmledger.domain.preflight.PromptQuote.Estimate;
 import com.example.llmledger.domain.preflight.PromptQuote.Feedback;
-import com.example.llmledger.domain.preflight.PromptRules;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.ai.tokenizer.JTokkitTokenCountEstimator;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import reactor.core.publisher.Mono;
@@ -19,8 +16,6 @@ import reactor.core.publisher.Mono;
 public final class PromptPreflight {
     private final PromptHistory history;
     private final PromptQuotes quotes;
-    private final PromptRules rules = new PromptRules();
-    private final JTokkitTokenCountEstimator tokenizer = new JTokkitTokenCountEstimator();
 
     private final ModelQuotePlanner planner;
 
@@ -47,16 +42,10 @@ public final class PromptPreflight {
                 masked = session.maskedInput().messages().getFirst().content();
                 sensitive = session.hasSensitiveData();
             }
-            var enhanced = rules.analyze(masked, maxTokens);
-            int originalInput = tokenizer.estimate(masked);
-            var result = model != null && !model.equals("gateway") && enhanced.maxTokens() == maxTokens
-                    && tokenizer.estimate(enhanced.prompt()) >= originalInput
-                ? preferSaving(masked, maxTokens, originalInput, enhanced) : enhanced;
-            int optimizedInput = tokenizer.estimate(result.prompt());
-            int originalTotal = originalInput + maxTokens;
-            int optimizedTotal = optimizedInput + result.maxTokens();
-            var estimate = new Estimate(originalInput, optimizedInput, Math.max(0, originalInput - optimizedInput),
-                originalTotal, optimizedTotal, Math.max(0, originalTotal - optimizedTotal));
+            var proposed = PromptOptimization.propose(masked, maxTokens);
+            var priced = model == null || model.equals("gateway") ? null : planner.price(model, proposed);
+            var candidate = priced == null ? proposed.atUniformRate() : priced.candidate();
+            var result = candidate.result();
 
             return history.findSimilar(userId, masked)
                 .map(Optional::of)
@@ -70,18 +59,14 @@ public final class PromptPreflight {
                             "민감정보를 감지해 미리보기에 마스킹을 적용했습니다."));
                     }
                     var quote = new PromptQuote(UUID.randomUUID(), masked, result.prompt(), maxTokens,
-                        result.maxTokens(), result.quality(), estimate, feedback, null, null, null, null,
+                        result.maxTokens(), result.quality(), candidate.estimate(), feedback, null, null, null, null,
                         java.util.List.of(), sensitive ? masked : null,
                         sensitive ? PiiGuardService.fingerprint(prompt) : null, null);
-                    var resultQuote = model == null || model.equals("gateway") ? quote : planner.addOptions(quote, model);
+                    var resultQuote = priced == null ? quote : planner.addOptions(quote, priced);
                     return quotes.save(userId, resultQuote).thenReturn(resultQuote);
                 });
         });
     }
 
-    private PromptRules.Result preferSaving(String masked, int maxTokens, int originalInput, PromptRules.Result enhanced) {
-        var compact = rules.compact(masked, maxTokens);
-        return tokenizer.estimate(compact.prompt()) < originalInput ? compact : enhanced;
-    }
 }
 

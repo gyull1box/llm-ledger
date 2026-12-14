@@ -37,7 +37,7 @@ class PromptOptimizerTest {
 
     @Test
     void selectsSummaryAndCodeFormatsButRespectsExplicitFormat() {
-        assertTrue(optimizer.analyze("지난주 회의 자료를 요약해줘.", 600).prompt().contains("최대 5개"));
+        assertTrue(optimizer.analyze("안녕하세요. 지난주 회의 자료를 요약해줘.", 600).prompt().contains("최대 5개"));
         assertTrue(optimizer.analyze("코드 에러의 원인을 알려줘.", 600).prompt().contains("발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"));
         String explicit = optimizer.analyze("지난주 회의 자료를 표로 요약해줘.", 600).prompt();
         assertTrue(explicit.contains("표로 요약해줘."));

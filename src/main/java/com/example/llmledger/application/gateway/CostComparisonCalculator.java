@@ -15,16 +15,39 @@ public final class CostComparisonCalculator {
 
     public CostComparison calculate(ModelTariff original, ModelTariff lighter, int originalInputTokens,
                                     int originalMaxTokens, int optimizedInputTokens, int optimizedMaxTokens) {
+        return assess(original, lighter, originalInputTokens, originalMaxTokens, optimizedInputTokens, optimizedMaxTokens, null)
+            .comparison();
+    }
+
+    Assessment assess(ModelTariff original, ModelTariff lighter, int originalInputTokens, int originalMaxTokens,
+                      int optimizedInputTokens, int optimizedMaxTokens, String originalReason) {
         var baseline = estimate(original, originalInputTokens, originalMaxTokens);
+        if (optimizedInputTokens < 0 || optimizedMaxTokens < 0) {
+            throw new IllegalArgumentException("Invalid token counts");
+        }
+        if (originalReason != null || !fits(original, optimizedInputTokens, optimizedMaxTokens, baseline.totalEstimatedCredits())) {
+            String reason = originalReason == null ? PromptOptimization.ALREADY_OPTIMIZED : originalReason;
+            return new Assessment(new CostComparison(baseline, List.of(
+                new OptionCostComparison(Id.OPT_1_MODEL_AND_PROMPT, false, baseline, 0, "0.0%", reason),
+                new OptionCostComparison(Id.OPT_2_PROMPT_ONLY, true, baseline, 0, "0.0%", reason))), true);
+        }
         var promptOnly = estimate(original, optimizedInputTokens, optimizedMaxTokens);
-        var modelAndPrompt = lighter == null
-            ? new OptionCostComparison(Id.OPT_1_MODEL_AND_PROMPT, false, null, 0, "0.0%",
-                "이 요청에는 경량 모델 전환을 적용할 수 없습니다.")
+        var modelAndPrompt = lighter == null || !fits(lighter, optimizedInputTokens, optimizedMaxTokens, promptOnly.totalEstimatedCredits())
+            ? new OptionCostComparison(Id.OPT_1_MODEL_AND_PROMPT, false, null, 0, "0.0%", lighter == null
+                ? "이 요청에는 경량 모델 전환을 적용할 수 없습니다." : "경량 모델의 예상 비용이 프롬프트 최적화 비용보다 높습니다.")
             : option(Id.OPT_1_MODEL_AND_PROMPT, baseline, estimate(lighter, optimizedInputTokens, optimizedMaxTokens),
                 promptOnly.totalEstimatedCredits());
-        return new CostComparison(baseline, List.of(modelAndPrompt,
-            option(Id.OPT_2_PROMPT_ONLY, baseline, promptOnly, promptOnly.totalEstimatedCredits())));
+        return new Assessment(new CostComparison(baseline, List.of(modelAndPrompt,
+            option(Id.OPT_2_PROMPT_ONLY, baseline, promptOnly, promptOnly.totalEstimatedCredits()))), false);
     }
+
+    // Compare before multiplying so a candidate above the valid baseline cannot overflow.
+    private static boolean fits(ModelTariff tariff, int inputTokens, int outputTokens, long budget) {
+        return inputTokens <= budget / tariff.inputUnitPrice()
+            && outputTokens <= (budget - inputTokens * tariff.inputUnitPrice()) / tariff.outputUnitPrice();
+    }
+
+    record Assessment(CostComparison comparison, boolean originalRequired) {}
 
     private static CostEstimateDetail estimate(ModelTariff tariff, int inputTokens, int outputTokens) {
         long total = tariff.estimateHold(inputTokens, outputTokens);
