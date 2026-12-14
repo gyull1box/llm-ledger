@@ -56,7 +56,7 @@ public final class PromptRules {
         + REQUEST_POLITENESS + "|(?:조회|검색|확인|요약)\\s*(?:부탁(?:합니다|드립니다|해)?|요청(?:합니다)?)?[.!?。！？]*)$");
     private static final Pattern UNSPECIFIED_SUBJECT = Pattern.compile(
         "(?:(?:이|그|저)\\s*|(?:위|아래)(?:의)?\\s*)?(?:내용|자료|문서|텍스트|이것|이거|그것|그거)[을를]?");
-    private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|트러블슈팅|중복\\s*실행|리뷰|이슈|왜|\\b(?:NPE|NullPointerException|pinning)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|동일 증상 지속|트러블슈팅|중복\\s*실행|리뷰|이슈|왜|\\b(?:NPE|NullPointerException|pinning)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern NPE = Pattern.compile("\\b(?:NPE|NullPointerException)\\b");
     private static final Pattern DRAFT = Pattern.compile("초안|문자|메일|공지|안내문|작성|기획|만들어\\s*줘");
     private static final Pattern LEADING_NOISE = Pattern.compile(
@@ -105,12 +105,21 @@ public final class PromptRules {
         boolean noiseRemoved = false;
         boolean duplicate = false;
         String markedInput = separated.proseBoundaries();
-        var boundaries = HEADING.matcher(markedInput).find() ? LINES : SENTENCES;
+        boolean diagnostic = markedInput.lines().anyMatch(DiagnosticLog::isLine)
+            && markedInput.lines().anyMatch(line -> !DiagnosticLog.isLine(line) && CODE.matcher(line).find());
+        var logLines = new ArrayList<String>();
+        var boundaries = diagnostic || HEADING.matcher(markedInput).find() ? LINES : SENTENCES;
         for (String raw : boundaries.split(markedInput.strip())) {
+            if (diagnostic && DiagnosticLog.isLine(raw)) {
+                lines.add(raw);
+                logLines.add(raw);
+                continue;
+            }
             String sentence = raw.strip();
             String cleaned = LEADING_NOISE.matcher(sentence).replaceFirst("");
-            if (!sentence.contains("\"") && !sentence.contains("“") && !sentence.contains("`")) {
+            if (!preservesLiterals(sentence)) {
                 cleaned = EMOTION.matcher(cleaned).replaceAll("");
+                cleaned = IncidentPhrasing.clean(cleaned);
             }
             if (cleaned.isBlank() && NPE.matcher(sentence).find()) {
                 cleaned = "NPE 발생.";
@@ -132,7 +141,11 @@ public final class PromptRules {
             }
         }
         String marked = noiseRemoved || duplicate ? String.join("\n", lines) : markedInput;
-        var sentences = SENTENCES.splitAsStream(separated.prose(marked).strip())
+        String prose = separated.prose(marked).strip();
+        if (diagnostic) {
+            prose = String.join("\n", prose.lines().filter(line -> !DiagnosticLog.isLine(line)).toList());
+        }
+        var sentences = SENTENCES.splitAsStream(prose)
             .map(String::strip).filter(sentence -> !sentence.isEmpty()).toList();
         var feedback = new ArrayList<Feedback>();
         if (noiseRemoved) {
@@ -141,15 +154,15 @@ public final class PromptRules {
         if (duplicate) {
             feedback.add(new Feedback(REDUNDANCY_DETECTED, "반복된 문장을 한 번만 남겼습니다."));
         }
-        return new Prepared(input, separated.restoreInPlace(marked), separated.prose(marked).strip(),
-            sentences, List.copyOf(feedback));
+        return new Prepared(input, separated.restoreInPlace(marked), prose, sentences, List.copyOf(feedback),
+            new DiagnosticLog(List.copyOf(logLines)));
     }
 
     public Classified classify(Prepared prepared, int inputTokens) {
         String prose = prepared.prose();
         boolean hasCode = prepared.input().code().hasCode();
         boolean lookup = lookupIsPrimary(prepared.sentences());
-        var intent = classifyIntent(prose, hasCode, lookup);
+        var intent = classifyIntent(prose, hasCode || prepared.log().present(), lookup);
         boolean architecture = intent == Intent.GENERATION_DRAFT && PromptDetails.requestsArchitecture(prose);
         var complexity = new TaskComplexityClassifier().classify(prepared.cleanedText(), inputTokens);
         return new Classified(prepared, intent, architecture, complexity, inputTokens);
@@ -164,10 +177,13 @@ public final class PromptRules {
         String prose = prepared.prose();
         var separated = prepared.input().code();
         var feedback = prepared.feedback();
+        if (Clarification.needed(prepared)) {
+            return Clarification.request(prepared, maxTokens);
+        }
         if (ReadmeAuditRules.isStructured(prose)) {
             return new Result(prepared.cleanedText(), maxTokens, new Quality(100, 100), feedback);
         }
-        if (ReadmeAuditRules.matches(prose)) {
+        if (!prepared.log().present() && ReadmeAuditRules.matches(prose)) {
             int budget = mode == Mode.ADAPTIVE ? halfBudget(maxTokens) : maxTokens;
             var readme = ReadmeAuditRules.optimize(prose, budget);
             return separated.appendCode(new Result(readme.prompt(), budget, readme.quality(),
@@ -177,7 +193,7 @@ public final class PromptRules {
         if (hasHeading || prepared.sentences().isEmpty()) {
             return passthrough(prepared, maxTokens, maxTokens, hasHeading);
         }
-        boolean structuredIntent = classified.architecture() || EXPLICIT_COMPARISON.matcher(prose).find()
+        boolean structuredIntent = classified.architecture() || prepared.log().present() || EXPLICIT_COMPARISON.matcher(prose).find()
             || PromptDetails.hasNamedComparison(prose);
         if (!separated.hasCode() && !structuredIntent && !FAST_ROUTE.matcher(prose).matches() && !DIRECT_ROUTE.matcher(prose).matches()
                 && isClearSingleRequest(prepared)) {
@@ -190,7 +206,7 @@ public final class PromptRules {
         var result = analyzeProse(classified, maxTokens, mode != Mode.COMPACT);
         if (mode == Mode.ADAPTIVE && result.maxTokens() == maxTokens
                 && !OUTPUT_LENGTH.matcher(prose).find()) {
-            if (!separated.hasCode() && classified.inputTokens() <= 25 && !isConcrete(prepared)) {
+            if (!separated.hasCode() && !prepared.log().present() && classified.inputTokens() <= 25 && !isConcrete(prepared)) {
                 boolean explicit = hasExplicitFormat(prose) || hasExplicitDetail(prose) || prose.contains("서론");
                 String wrapper = "[요청] " + prepared.cleanedText();
                 if (!explicit) {
@@ -277,17 +293,14 @@ public final class PromptRules {
         var unique = prepared.sentences();
         boolean courtesyRemoved = feedback.stream().anyMatch(item -> item.type() == BOILERPLATE_REMOVED);
         boolean duplicate = feedback.stream().anyMatch(item -> item.type() == REDUNDANCY_DETECTED);
-        boolean broad = unique.stream().allMatch(sentence -> sentence.length() <= 12 || BROAD.matcher(sentence).matches());
+        var log = prepared.log();
         boolean vague = unique.stream().anyMatch(sentence -> VAGUE.matcher(sentence).find());
-        if (broad) {
-            feedback.add(new Feedback(BROAD_REQUEST, "대상과 원하는 결과를 구체적으로 지정해 주세요."));
-        }
-        if (broad || vague) {
+        if (vague) {
             feedback.add(new Feedback(MISSING_CONSTRAINTS, "분량이 중요하다면 핵심 10개 항목 이내처럼 구체적인 제약을 지정해 주세요."));
         }
 
         boolean shortLimit = unique.stream().anyMatch(sentence -> SHORT_LIMIT.matcher(sentence).find());
-        boolean lengthSuggestion = !broad && shortLimit
+        boolean lengthSuggestion = shortLimit
             && unique.stream().noneMatch(PromptRules::hasConflictingLimit);
         var contentSentences = shortLimit ? unique.stream().filter(sentence -> !isStandaloneLengthHint(sentence))
             .map(sentence -> SHORT_LIMIT.matcher(sentence).replaceAll("").strip())
@@ -300,7 +313,7 @@ public final class PromptRules {
         var formats = new LinkedHashSet<String>();
         var lengths = new LinkedHashSet<String>();
         for (String sentence : contentSentences) {
-            if (!FORMAT_ONLY.matcher(sentence).matches()) {
+            if (!FORMAT_ONLY.matcher(sentence).matches() && !log.isGenericQuestion(sentence)) {
                 slots.get(classify(sentence)).add(sentence);
             }
             var format = NAMED_FORMAT.matcher(sentence);
@@ -316,12 +329,14 @@ public final class PromptRules {
         boolean architectureRequest = classified.architecture();
         var intent = classified.intent();
         String defaultFormat = null;
-        if (!explicitFormat && (enrich || architectureRequest || hasCode)) {
+        if (!explicitFormat && (enrich || architectureRequest || hasCode || log.present())) {
             defaultFormat = intent.format;
             if (architectureRequest) {
                 defaultFormat = PromptDetails.ARCHITECTURE_FORMAT;
             } else if (intent == Intent.COMPARISON_DECISION && PromptDetails.hasNamedComparison(cleaned)) {
                 defaultFormat = "구성: 선택지별 장단점 비교 → 요구 조건에 맞는 선택과 근거";
+            } else if (log.present()) {
+                defaultFormat = "구성: 로그 근거 → 원인 분석 → 수정 방법 및 검증 절차";
             } else if (hasCode && intent == Intent.ANALYSIS_DEBUG) {
                 defaultFormat = CODE_DEBUG_FORMAT;
             }
@@ -343,12 +358,17 @@ public final class PromptRules {
                 .anyMatch(extracted -> extracted.endsWith(": " + condition)));
             conditions.replaceAll(PromptDetails::requirement);
             conditions.addAll(0, details.constraints());
+            if (log.present()) {
+                conditions.add("진단 로그: " + String.join("\n  ", log.evidence()));
+            }
             conditions.addAll(lengths);
             if (lengthSuggestion) {
                 conditions.add(SUGGESTED_LIMIT);
             }
             slots.get(Slot.GOAL).clear();
-            slots.get(Slot.GOAL).add(details.refundGuide() ? details.purpose() : "목적: " + details.purpose());
+            String purpose = log.present() && (objectives.isEmpty() || details.purpose().equals(intent.title))
+                ? log.subject() + " " + intent.title : details.purpose();
+            slots.get(Slot.GOAL).add(details.refundGuide() ? purpose : "목적: " + purpose);
             audience.forEach(goal -> slots.get(Slot.GOAL).add("대상: " + goal));
             for (String goal : objectives) {
                 String topic = PromptDetails.requirement(goal);
@@ -384,7 +404,7 @@ public final class PromptRules {
             feedback.add(new Feedback(CONTEXT_REORDERED, "목적 및 대상, 핵심 제약사항, 출력 형식 순서로 정리했습니다."));
         }
 
-        boolean unresolved = broad || contentSentences.stream().anyMatch(sentence -> VAGUE.matcher(sentence).find());
+        boolean unresolved = contentSentences.stream().anyMatch(sentence -> VAGUE.matcher(sentence).find());
         int optimizedMax = maxTokens;
         if (!unresolved) {
             int itemLimit = lengthSuggestion ? 10 : explicitLimit(unique);
@@ -395,9 +415,9 @@ public final class PromptRules {
                 optimizedMax = Math.min(maxTokens, CONCISE_REFUND_GUIDE_MAX_TOKENS);
             }
         }
-        int ambiguityPenalty = (broad ? 25 : 0) + (vague ? 15 : 0);
+        int ambiguityPenalty = vague ? 15 : 0;
         int before = 100 - ambiguityPenalty - (courtesyRemoved ? 10 : 0) - (duplicate ? 10 : 0);
-        int after = 100 - (broad ? 25 : 0) - (unresolved && vague ? 15 : 0);
+        int after = 100 - (unresolved && vague ? 15 : 0);
         return new Result(optimized, optimizedMax, new Quality(before, after), feedback);
     }
 
@@ -433,7 +453,8 @@ public final class PromptRules {
         }
         if (!lookup && (DRAFT.matcher(text).find() || PromptDetails.requestsArchitecture(text))) {
             return Intent.GENERATION_DRAFT;
-        }        if (SUMMARY.matcher(text).find()) {
+        }
+        if (SUMMARY.matcher(text).find()) {
             return Intent.SUMMARY_EXTRACT;
         }
         if (OPTIONS.matcher(text).find()) {
@@ -557,7 +578,7 @@ public final class PromptRules {
     public record ProtectedPrompt(String protectedText, CodeBlockPreservingOptimizer.SeparatedPrompt code) {}
 
     public record Prepared(ProtectedPrompt input, String cleanedText, String prose, List<String> sentences,
-                           List<Feedback> feedback) {}
+                           List<Feedback> feedback, DiagnosticLog log) {}
 
     public record Classified(Prepared prepared, Intent intent, boolean architecture, TaskComplexity complexity,
                              int inputTokens) {}

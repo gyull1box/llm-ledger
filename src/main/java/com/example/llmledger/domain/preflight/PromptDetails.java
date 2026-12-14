@@ -56,6 +56,9 @@ final class PromptDetails {
     private static final Pattern SLOT_LABEL = Pattern.compile("^[가-힣 ]{1,12}:\\s*");
     private static final Pattern AUXILIARY_REQUEST = Pattern.compile("(?:포함|반영|추가|제외)$");
     private static final Pattern INCIDENT_ENDING = Pattern.compile("(실패|발생|증가|감소)(?:해요|합니다|돼요|됩니다)$");
+    private static final Pattern REPEATED_ERROR = Pattern.compile(
+        "(?<event>.{1,60}?)하자마자\\s+(?<service>.{1,60}?)(?:\\s*쪽)?에서\\s+(?:자꾸|계속|반복적으로)\\s*"
+            + "(?<error>에러|오류)(?:가)?\\s*(?:나고|발생하고)\\s+(?<impact>.+?)(?:하는데|합니다|해요)?");
     private static final Pattern REFUND_PROBLEM = Pattern.compile(
         "환불.{0,24}(?:두\\s*번|2\\s*회|중복).{0,12}(?:실행|처리)|(?:두\\s*번|2\\s*회|중복).{0,12}환불");
     private static final Pattern TWICE = Pattern.compile("두\\s*번|2\\s*회");
@@ -131,6 +134,7 @@ final class PromptDetails {
             represented.add(architecture.source());
         }
         boolean refundIncident = false;
+        String incidentPurpose = null;
         var conditions = new LinkedHashSet<String>();
         boolean codeDisconnect = !codeBlocks.isEmpty() && !architectureRequest && NPE.matcher(text).find()
             && DISCONNECTED_CLIENT.matcher(text).find();
@@ -139,6 +143,25 @@ final class PromptDetails {
                 continue;
             }
             String content = cleanClause(sentence);
+            var repeated = REPEATED_ERROR.matcher(content);
+            if (repeated.matches()) {
+                String subject = repeated.group("event") + " 직후 " + repeated.group("service") + " " + repeated.group("error");
+                incidentPurpose = subject + " " + intentTitle;
+                conditions.add("문제 현상: " + subject + " 반복 발생");
+                conditions.add("영향: " + repeated.group("impact"));
+                represented.add(sentence);
+                continue;
+            }
+            if (content.endsWith("까지 정상 동작") || content.endsWith("동일 증상 지속")) {
+                conditions.add((content.endsWith("동일 증상 지속") ? "이전 시도: " : "정상 동작 이력: ") + content);
+                represented.add(sentence);
+                continue;
+            }
+            if (content.endsWith("코드로 재작성")) {
+                incidentPurpose = content;
+                represented.add(sentence);
+                continue;
+            }
             if (codeDisconnect && content.equals("NPE 발생")) {
                 represented.add(sentence);
                 continue;
@@ -209,6 +232,8 @@ final class PromptDetails {
                 .forEach(represented::add);
         } else if (refundIncident && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))) {
             purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 Redis 잔액 중복 환불 " + intentTitle;
+        } else if (incidentPurpose != null) {
+            purpose = incidentPurpose;
         }
         return new Details(purpose, List.copyOf(constraints), List.copyOf(represented), refundGuide);
     }

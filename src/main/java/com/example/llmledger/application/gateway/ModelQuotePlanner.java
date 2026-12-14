@@ -2,6 +2,7 @@ package com.example.llmledger.application.gateway;
 
 import com.example.llmledger.domain.preflight.PromptQuote;
 import com.example.llmledger.domain.preflight.CostComparison;
+import com.example.llmledger.domain.preflight.FeedbackType;
 import com.example.llmledger.domain.preflight.PromptRules;
 import com.example.llmledger.domain.preflight.RoutingOption;
 import com.example.llmledger.domain.preflight.RoutingOption.Plan;
@@ -31,6 +32,9 @@ public final class ModelQuotePlanner {
             ? plan(light, quote.structuredOptimizedPrompt(), estimate.optimizedInputTokens(), 1, quote.optimizedMaxTokens())
             : optimized;
         var preferred = eligible ? RoutingOption.Id.OPT_1_MODEL_AND_PROMPT : RoutingOption.Id.OPT_2_PROMPT_ONLY;
+        if (quote.feedback().stream().anyMatch(item -> item.type() == FeedbackType.BROAD_REQUEST)) {
+            preferred = RoutingOption.Id.OPT_3_ORIGINAL;
+        }
         return new PromptQuote(quote.quoteId(), quote.originalPrompt(), quote.structuredOptimizedPrompt(),
             quote.originalMaxTokens(), quote.optimizedMaxTokens(), quote.quality(), estimate, quote.feedback(),
             tariff.model(), pricing.version(), priced.complexity(), preferred,

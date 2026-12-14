@@ -81,13 +81,35 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
-    void reportsBroadShortRequestAndAppliesTheCompactBudget() {
+    void asksForContextInsteadOfReducingTheBudgetOfAnUnspecifiedRequest() {
         var quote = analyze("정리해줘. 알아서.", 1500, (user, input) -> Mono.empty());
 
         assertTrue(types(quote).containsAll(List.of(FeedbackType.BROAD_REQUEST, FeedbackType.MISSING_CONSTRAINTS)));
-        assertEquals(750, quote.optimizedMaxTokens());
-        assertTrue(quote.structuredOptimizedPrompt().startsWith("[요청]"));
-        assertTrue(quote.estimate().savedTokens() > 0);
+        assertEquals(1500, quote.optimizedMaxTokens());
+        assertEquals(quote.originalPrompt(), quote.structuredOptimizedPrompt());
+        assertEquals(0, quote.estimate().savedTokens());
+        assertTrue(quote.feedback().stream().anyMatch(item -> item.message().contains("원문")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"이거 왜 안 돼요?", "주문 조회 SQL 짜줘"})
+    void offersEditableGuidesWithoutChargingForThem(String prompt) {
+        var quote = meteredAnalysis(prompt, 50);
+        var reason = prompt.contains("SQL") ? FeedbackType.COST_GUARD : FeedbackType.BROAD_REQUEST;
+        assertTrue(types(quote).contains(reason));
+        var examples = quote.feedback().stream().filter(item -> item.type() == FeedbackType.GUIDE_EXAMPLE)
+            .map(PromptQuote.Feedback::message).toList();
+        for (var category : List.of("범위", "조건", "대상", "요청")) {
+            assertTrue(examples.stream().anyMatch(example -> example.startsWith(category + ": ")));
+        }
+        assertEquals(prompt, quote.structuredOptimizedPrompt());
+        assertEquals(quote.estimate().originalInputTokens(), quote.estimate().optimizedInputTokens());
+        assertEquals(50, quote.optimizedMaxTokens());
+        for (var option : quote.costComparison().options()) {
+            assertEquals(quote.costComparison().baselineOriginal(), option.estimate());
+            assertEquals(0L, option.savedCredits());
+            assertEquals("0.0%", option.savingRate());
+        }
     }
 
     @ParameterizedTest

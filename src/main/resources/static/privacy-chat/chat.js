@@ -6,6 +6,8 @@ const fields = [...form.querySelectorAll("input, textarea")];
 const status = byId("status");
 const review = byId("review");
 const preview = byId("preview");
+const guidance = byId("guidance");
+const guideOptions = byId("guide-options");
 const approvalExpiry = byId("approval-expiry");
 const approvalExpiryTime = byId("approval-expiry-time");
 const expiryFormatter = new Intl.DateTimeFormat("ko-KR", { timeStyle: "medium" });
@@ -25,6 +27,7 @@ let busy = false;
 let settlementCheck = null;
 
 function clearResult() {
+  clearGuidance();
   settlementCheck?.abort();
   settlementCheck = null;
   settlement.hidden = true;
@@ -34,6 +37,48 @@ function clearResult() {
   answer.textContent = "";
   completion.hidden = true;
   completionText.textContent = "";
+}
+
+function clearGuidance() {
+  guidance.hidden = true;
+  guideOptions.replaceChildren();
+  byId("result-title").textContent = "최적화 프롬프트";
+}
+
+function showGuidance(reason, feedback) {
+  clearReview();
+  byId("result-title").textContent = "요청 보완 안내";
+  status.textContent = reason.message;
+  const detail = byId("guidance-detail");
+  detail.textContent = feedback.find(item => item.type === "MISSING_CONSTRAINTS")?.message ?? "";
+  detail.hidden = !detail.textContent;
+  const field = byId("prompt");
+  for (const { message } of feedback.filter(item => item.type === "GUIDE_EXAMPLE")) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    const label = document.createElement("strong");
+    const example = document.createElement("span");
+    const separator = message.indexOf(": ");
+    label.textContent = message.slice(0, separator);
+    example.textContent = message.slice(separator + 2);
+    button.append(label, example);
+    button.disabled = field.value.includes(message);
+    button.addEventListener("click", () => {
+      const prefix = field.value.endsWith("\n") || !field.value ? "" : "\n";
+      if (field.value.length + prefix.length + message.length > field.maxLength) {
+        status.textContent = "입력 한도를 초과합니다. 메시지 일부를 줄인 뒤 다시 선택해 주세요.";
+        return;
+      }
+      field.value += prefix + message;
+      button.disabled = true;
+      field.focus();
+      field.setSelectionRange(field.value.length - example.textContent.length, field.value.length);
+      status.textContent = "예시를 추가했습니다. 선택된 내용을 실제 상황에 맞게 수정해 주세요.";
+    });
+    guideOptions.append(button);
+  }
+  guidance.hidden = false;
 }
 
 async function showSettlement(request) {
@@ -205,7 +250,7 @@ function renderCostComparison(comparison) {
     + ") · 출력 상한 " + creditFormatter.format(baseline.outputTokens) + " 토큰 ("
     + credits(baseline.outputEstimatedCredits) + ")";
 
-  for (const { optionId, estimate, selectable, savingBreakdown, savedCredits, savingRate } of comparison.options) {
+  for (const { optionId, estimate, selectable, savingBreakdown } of comparison.options) {
     const row = rows.insertRow();
     const heading = document.createElement("th");
     heading.scope = "row";
@@ -242,9 +287,9 @@ function renderCostComparison(comparison) {
         savings.className = "cost-savings";
         const previous = baseline.totalEstimatedCredits;
         const current = estimate.totalEstimatedCredits;
-        const outcome = savedCredits > 0 ? credits(savedCredits) + " 절감 (" + savingRate + ")"
-          : current > previous ? credits(current - previous) + " 증가 (절감 " + savingRate + ")"
-          : "비용 변화 없음 (절감 " + savingRate + ")";
+        const delta = previous - current;
+        const outcome = delta > 0 ? credits(delta) + " 절감 (" + (delta * 100 / previous).toFixed(1) + "%)"
+          : delta < 0 ? credits(-delta) + " 증가" : "비용 변화 없음";
         savings.textContent = credits(previous) + " → " + credits(current) + " · " + outcome;
         cell.append(savings, document.createElement("br"));
       }
@@ -280,6 +325,12 @@ async function execute(request, approvalId, reviewOnly = false) {
 
     if (response.status === 428 || (reviewOnly && response.ok)) {
       const data = await response.json();
+      const reason = data.feedback?.find(item => item.type === "BROAD_REQUEST" || item.type === "COST_GUARD");
+      if (reason) {
+        showGuidance(reason, data.feedback);
+        nextFocus = guideOptions.querySelector("button:enabled");
+        return;
+      }
       const details = data.review;
       byId("preview-title").textContent = details ? "마스킹한 최적화 프롬프트" : "최적화된 프롬프트";
       const maskedText = (data.maskedInput ?? details.maskedInput).messages.map((message) => message.content).join("\n\n");
@@ -344,6 +395,10 @@ async function execute(request, approvalId, reviewOnly = false) {
 }
 
 byId("load-example").addEventListener("click", () => {
+  if (!guidance.hidden) {
+    clearGuidance();
+    status.textContent = "예시를 불러왔습니다. 요청을 검토해 주세요.";
+  }
   const example = "Spring WebFlux SSE 스트리밍 중 클라이언트가 브라우저 창을 닫으면 간헐적으로 Redis 잔액 환불이 두 번 실행되어 잔액이 증가합니다. AtomicBoolean과 Lua Script를 비교하고 원인과 해결 코드를 알려주세요.";
   if (pending) {
     returnToDraft("이전 검토를 취소하고 예시를 불러왔습니다.", example);
@@ -410,3 +465,9 @@ byId("edit-masked").addEventListener("click", () => {
 });
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
 byId("prompt").addEventListener("input", () => returnToDraft("메시지가 변경되어 이전 검토를 취소했습니다. 다시 검토해 주세요."));
+byId("prompt").addEventListener("input", event => {
+  for (const button of guideOptions.children) {
+    const [label, example] = button.children;
+    button.disabled = event.target.value.includes(label.textContent + ": " + example.textContent);
+  }
+});

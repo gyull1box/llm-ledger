@@ -30,6 +30,100 @@ class ComprehensivePreflightVerificationTest {
                 new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 75))))));
 
     @Test
+    void separatesIncidentFactsFromDistressAndUrgency() {
+        String input = "아 진짜 큰일 났어요 ㅠㅠ 배포하자마자 주문 API에서 반복적으로 오류가 발생하고 고객 문의 폭주하는데 어떡하죠? "
+            + "오전 10시까지는 잘 됐는데 왜 이러는지 모르겠어요. 빨리 좀 봐주세요!";
+        verify(input, 800, quote -> {
+            assertFeedback(quote, FeedbackType.BOILERPLATE_REMOVED);
+            assertContains(quote, "배포 직후 주문 API 오류 원인 분석", "반복 발생", "고객 문의 폭주", "오전 10시까지 정상 동작");
+            assertNoFragments(quote, "큰일", "ㅠ", "어떡", "모르겠", "봐주세요", "고려 사항:");
+        });
+    }
+
+    @Test
+    void keepsIncidentIdentifiersAndDeadlinesWhenRemovingAppeals() {
+        verify("큰일났습니다! ㅜㅜ 결제 오류가 3회 발생했습니다. 17시까지 <ORDER_1> 확인 필수. 빨리 좀 봐 주세요!", 800, quote -> {
+            assertFeedback(quote, FeedbackType.BOILERPLATE_REMOVED);
+            assertContains(quote, "결제 오류", "3회", "17시까지", "<ORDER_1>");
+            assertNoFragments(quote, "큰일", "ㅜ", "봐 주세요");
+        });
+    }
+
+    @Test
+    void distinguishesFailedPriorAttemptsFromNewDrafts() {
+        String input = "앞서 안내한 대로 해도 여전히 안 되네요. "
+            + "불필요한 설명 말고 동작하는 코드로 다시 작성해 주세요. 답답하네요.\n"
+            + "```java\nint read(String input) { return Integer.parseInt(input); }\n```";
+        verify(input, 800, quote -> {
+            assertFeedback(quote, FeedbackType.BOILERPLATE_REMOVED);
+            assertContains(quote, "목적: 실행 가능한 코드로 재작성", "이전 안내 적용 후에도 동일 증상 지속",
+                "불필요한 설명 제외", "형식: 코드", "return Integer.parseInt(input);");
+            assertNoFragments(quote, "초안 작성", "답답", "안 되네요", "작성해 주세요", "고려 사항:");
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "이거 왜 안 되는지 찾아줘.", "안녕하세요! 오류가 나요. 도와주세요.",
+        "이전에 알려준 대로 해도 여전히 안 되네요. 돌아가는 코드로 다시 짜주세요.",
+        "아무리 해도 안 됩니다. 어떻게 해야 하나요?", "정리해줘. 알아서.", "이거 좀 해결해줘"
+    })
+    void leavesUnderspecifiedRequestsAndAllPricesUnchanged(String input) {
+        verify(input, 800, quote -> {
+            assertFeedback(quote, FeedbackType.BROAD_REQUEST, FeedbackType.MISSING_CONSTRAINTS);
+            if (input.contains("코드")) {
+                var guides = quote.feedback().stream().filter(item -> item.type() == FeedbackType.GUIDE_EXAMPLE)
+                    .map(PromptQuote.Feedback::message).toList();
+                assertTrue(guides.stream().anyMatch(text -> text.startsWith("환경: ")));
+                assertTrue(guides.stream().anyMatch(text -> text.startsWith("최근 변경점: ")));
+            }
+            assertEquals(input, quote.structuredOptimizedPrompt());
+            assertEquals(800, quote.optimizedMaxTokens());
+            assertEquals(0, quote.estimate().savedTokens());
+            assertEquals(Id.OPT_3_ORIGINAL, quote.recommendedOptionId());
+            assertFalse(quote.recommendations().getFirst().selectable());
+            for (var option : quote.costComparison().options()) {
+                assertEquals(quote.costComparison().baselineOriginal(), option.estimate());
+                assertEquals(0, option.savedCredits());
+                assertEquals("0.0%", option.savingRate());
+            }
+        });
+    }
+
+    @Test
+    void extractsExceptionFromLogsWithoutTreatingEllipsesAsPromptSentences() {
+        String type = "application/x-www-form-urlencoded;charset=UTF-8";
+        String input = "이거 왜 안 되는지 찾아줘.\n[2026-01-01 00:00:01.123] INFO ... (초기화 로그) ...\n"
+            + "[2026-01-01 00:00:02.456] ERROR web.Resolver - Resolved [org.springframework.web."
+            + "HttpMediaTypeNotSupportedException: Content-Type '" + type + "' is not supported] "
+            + "... (하단 150줄의 내부 스택 트레이스)";
+        verify(input, 800, quote -> {
+            assertContains(quote, "목적: HttpMediaTypeNotSupportedException 원인 분석", "00:00:02.456",
+                "Content-Type '" + type + "' is not supported", "수정");
+            assertNoFragments(quote, "고려 사항:", "초기화 로그", "스택 트레이스", "이거 왜", "트레이드오프");
+        });
+    }
+
+    @Test
+    void keepsRealLogMessagesStackFramesAndMaskedValues() {
+        String input = "원인을 알려주세요. 재시도 금지.\n[2026-01-01 10:03:00] INFO retry=0\n"
+            + "[2026-01-01 10:04:00] ERROR java.io.IOException: 요청 실패 ... test@example.org\n"
+            + "    at demo.Client.send(Client.java:17)\nCaused by: java.net.SocketTimeoutException: timeout";
+        verify(input, 800, quote -> {
+            assertFeedback(quote, FeedbackType.PII_MASKED_WARNING);
+            assertContains(quote, "재시도 금지", "INFO retry=0", "IOException", "요청 실패 ... <EMAIL_1>",
+                "demo.Client.send(Client.java:17)", "Caused by: java.net.SocketTimeoutException");
+            assertNoFragments(quote, "test@example.org", "고려 사항: [");
+        });
+    }
+
+    private static void assertNoFragments(PromptQuote quote, String... fragments) {
+        for (String fragment : fragments) {
+            assertFalse(quote.structuredOptimizedPrompt().contains(fragment), quote.structuredOptimizedPrompt());
+        }
+    }
+
+    @Test
     void cleansAndMasksTheShortMonthlySettlementLookup() {
         String input = "안녕하세요! 너무 급해서 그런데요, 고객 연락처 010-0000-0000이고 차량번호 000나0000인 건 "
             + "이번 달 정산 내역 좀 빨리 조회해 주세요. 감사합니다!";
