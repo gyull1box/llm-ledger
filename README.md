@@ -1,23 +1,30 @@
 # 🛡️ llm-ledger
 
-**llm-ledger는 LLM을 호출하는 애플리케이션 앞단에 붙는 프롬프트 검증 게이트웨이다.** 사용자가 보낸 입력의 필수값과 길이, 출력 한도를 검사하고, 반복·모호한 표현이나 유사한 요청 이력을 알려준다. 애플리케이션은 원본 요청을 실행하거나, 사용자가 승인한 구조화 프롬프트와 모델로 실행할 수 있다. 게이트웨이는 실행을 중계하고 모델 사용량과 크레딧 차감을 기록한다.
+**llm-ledger는 AI Agent에 요청을 보내기 전에 전달할 메시지와 예상 비용을 검토하는 게이트웨이다.** 사용자가 입력한 메시지를 정리하고, 감지한 민감정보를 가명으로 바꾸고, 적용할 출력 상한과 예상 비용을 보여준다. 사용자가 승인하면 요청을 실행하고 모델 사용량과 크레딧 정산을 기록한다.
 
-고객 상담 챗봇, 사내 문서 검색·요약, 번역과 형식 변환, 개발 자동화에 같은 API를 연결할 수 있다. 기존 앱은 사용자 입력을 먼저 `POST /v1/chat/analyze`로 보내 피드백과 견적을 표시하고, 실행할 때 `POST /v1/chat/completions`를 호출한다.
+## AI 요청 검토 시연
 
-로컬 환경은 PostgreSQL 16과 pgvector, Redis, WireMock을 사용한다. 외부 계정이나 유료 API 키 없이 실행할 수 있다. 프로세스와 의존성 상태는 각각 `/actuator/health/liveness`와 `/actuator/health`에서 확인한다. [GitHub 저장소](https://github.com/gyull1box/llm-ledger)
+[AI 요청 검토 화면](http://localhost:8080/privacy-chat/index.html)은 [로컬 실행](#로컬-실행)을 마치면 열 수 있다. 테스트 계정이 설정되어 있으며 승인 실행은 WireMock 테스트 응답을 사용한다.
+
+1. **메시지 입력.** 왼쪽 **Agent에 보낼 메시지**에서 직접 입력하거나 **예시 불러오기**로 WebFlux SSE 중복 환불 사례를 불러온다.
+2. **요청 검토.** 왼쪽 아래에서 원본의 **검토 전 예상 비용**을, 오른쪽 **최적화 프롬프트**에서 Agent로 보낼 메시지와 **검토 후 예상 비용**을 확인한다. 검토는 Java 규칙과 로컬 토크나이저로 처리하며 이 단계의 크레딧 사용은 0이다.
+3. **승인 후 실행.** 검토한 입력을 실행하고, 원장 기록이 완료되면 **크레딧 정산**에서 테스트 계정의 청구액·반환액·사용 가능 잔액을 확인한다. 민감정보가 있으면 실행 버튼이 **가명 처리 후 실행**으로 표시된다. 입력을 수정했으면 **요청 검토**를 다시 눌러 새 결과를 확인한다.
+
+### 화면의 비용 읽는 법
+
+| 화면 표시 | 의미 |
+| --- | --- | --- |
+| 검토 전·후 예상 비용 | 원본과 최적화 요청을 예시 모델 단가로 비교한다. 입력 토큰과 출력 상한을 사용해 합계와 예상 절감률을 계산한다. `OPT_1`은 모델과 프롬프트를 바꾸는 옵션이고 `OPT_2`는 프롬프트만 바꾸는 옵션이다. 경량 모델 전환 기준을 충족하지 않으면 `OPT_1`은 선택 불가로 표시된다. |
+| 예상 최대 크레딧 | 시연에서 승인 실행을 시작할 때 테스트 계정에 예약할 최대 크레딧이다. |
+| 크레딧 정산 | 실행이 끝난 뒤 확정된 청구액과 예약분에서 반환된 크레딧이다. 예상 절감액은 검토 시점의 비교 표에서 확인한다. |
+
+시연 화면의 승인 버튼은 기본 `gateway` 경로에서 실행한다. 견적에서 모델 옵션을 선택해 실행하는 방법은 [모델 견적 선택 및 실행](#모델-견적-선택-및-실행)을 참고한다.
+
+민감정보 처리를 확인하려면 `고객명: 홍길동, 결제액 125,000원을 요약해 줘.`를 입력하고 **요청 검토**를 누른다. 미리보기에는 `고객명: <NAME_1>`과 결제액이 표시된다. **민감정보 항목별 처리**에서 가명 유지·제외·대체를 선택하고 **가명본 편집**으로 메시지에 적용할 수 있다.
 
 ## 로컬 실행
 
-Git, JDK 25, Docker Compose가 필요하다. 기본 구성에서 **시연 화면의 요청 검토와 `POST /v1/chat/analyze`는 Ollama 없이 실행**된다. Java 규칙과 로컬 토크나이저로 진단하고, 승인한 채팅은 WireMock으로 실행한다. Ollama가 필요한 기능은 아래 표에서 확인할 수 있다.
-
-| 기능 | Ollama 모델 | 활성화 방법 |
-| --- | --- | --- |
-| 로컬 문서의 간접 식별 단서 검토 | `qwen2.5:7b` | [로컬 문서 검토 API](#3-선택-사항--로컬-문서-검토-api) 호출 |
-| `gateway` 채팅 폴백과 응답 캐시 임베딩 | 폴백 `qwen2.5:0.5b`, 임베딩 `nomic-embed-text` | [Spring `ollama` 프로필](#선택-사항--ollama-폴백과-임베딩) 활성화 |
-
-### 1. 프로젝트와 테스트 계정 준비
-
-Docker를 실행한 뒤 PowerShell에서 다음 명령을 실행한다. 이미 저장소를 내려받았다면 프로젝트 폴더에서 `git pull --ff-only`로 갱신하고 `docker compose`부터 실행한다.
+Git, JDK 25, Docker Compose가 필요하다. Docker를 실행한 뒤 PowerShell에서 다음 명령을 실행한다. 이미 저장소를 내려받았다면 프로젝트 폴더에서 `git pull --ff-only`로 갱신하고 `docker compose`부터 실행한다.
 
 ```powershell
 git clone https://github.com/gyull1box/llm-ledger.git
@@ -27,54 +34,7 @@ docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_cre
 .\gradlew.bat bootRun
 ```
 
-테스트 계정은 최초 실행에만 생성되며 이전 잔액은 유지된다. macOS와 Linux에서는 마지막 명령을 `./gradlew bootRun`으로 실행한다. 서버가 실행 중일 때 [게이트웨이 상태](http://127.0.0.1:8080/actuator/health)에서 `UP`을 확인한다.
-
-### 2. 채팅에서 가명 처리 확인
-
-[민감정보 검토 채팅](http://localhost:8080/privacy-chat/index.html)을 열면 테스트 계정과 `gateway` 모델이 설정된 상태로 시연할 수 있다. 인증을 활성화한 운영 환경에서는 Agent 백엔드가 자격 증명을 전달한다.
-
-`고객명: 홍길동, 결제액 125,000원을 요약해 줘.`를 보내면 `고객명: <NAME_1>`과 원래 결제액을 확인할 수 있다. 그대로 보내려면 **가명 처리 후 실행**을 누른다.
-
-**요청 검토**를 누르면 메시지 카드의 버튼 아래에 원본 예상 비용이 표시되고, 결과 카드에서 최적화된 프롬프트, 옵션별 예상 비용, 절감 크레딧과 절감률을 확인할 수 있다. 비교 표의 금액은 예시 카탈로그 단가로 계산하며, `gateway` 시연의 예상 홀딩액은 별도로 표시한다. 검토 단계에서는 모델을 호출하거나 크레딧을 확보하지 않는다. **가명 처리 후 실행** 또는 **승인 후 실행**을 누르면 실행하고, 미사용 크레딧은 반환한다.
-
-**민감정보 항목별 처리**를 열면 각 항목을 가명으로 유지하거나 제외하거나, 확인 결과 같은 대체 정보를 입력할 수 있다. **가명본 편집**으로 선택 사항을 메시지에 적용한 뒤 **요청 검토**를 눌러 다시 검사하고 실행한다. 메시지 입력란의 내용을 바꾸면 이전 검토 결과와 승인이 자동으로 취소된다. **메시지 수정**으로 입력란에 다시 초점을 둘 수도 있다. 기본 구성의 답변은 WireMock 테스트 응답이다.
-
-계좌 대조나 본인 확인이 필요한 작업은 내부에서 먼저 확인한 뒤, 해당 항목의 **내부 확인 결과**에서 실제 상태를 선택한다. 예를 들어 계좌번호 대신 `내부 대조 결과 일치`를 적용하고 결제액은 그대로 보낸다. 승인 만료 시각은 미리보기에서 확인할 수 있다. 5분이 지난 뒤 실행을 누르면 새 미리보기가 표시된다.
-
-응답 아래의 **크레딧 정산**에서 요청별 실제 청구액과 반환액을 확인할 수 있다. 정산 값은 원장 기록이 완료된 뒤 표시된다.
-
-### 3. 선택 사항 · 로컬 문서 검토 API
-
-이력서나 자유문 속 간접 식별 단서를 검토하려면 별도 터미널에서 Ollama와 기본 모델을 준비한다.
-
-```powershell
-docker compose --profile ollama up -d ollama
-docker compose --profile ollama exec ollama ollama pull qwen2.5:7b
-Invoke-RestMethod http://127.0.0.1:11434/api/tags
-```
-
-이미 [Ollama](https://ollama.com/download)를 설치해 실행 중이면 위 Compose 명령 대신 `ollama pull qwen2.5:7b`를 실행한 뒤 같은 주소에서 모델 목록을 확인한다. 두 방식 모두 `127.0.0.1:11434`를 사용하므로 하나만 실행한다.
-
-모델을 준비한 뒤, 게이트웨이가 실행 중인 터미널과 별도의 PowerShell 창에서 문서 검토를 요청한다.
-
-```powershell
-$body = @{ text = '고객명: 홍길동. 125,000원 결제 상담 기록을 검토해 줘.' } | ConvertTo-Json -Compress
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/v1/chat/privacy/document-preview `
-    -Headers @{ 'X-User-Id' = '00000000-0000-4000-8000-000000000002' } `
-    -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
-```
-
-응답의 `text`에서 가명 처리된 문서를 확인한다. 게이트웨이는 Java 규칙으로 탐지한 직접 식별자를 먼저 가린 뒤, 로컬 Ollama에서 간접 식별 단서 후보를 찾는다. 문서 검토는 기본 Spring 구성에서도 호출할 수 있으며 채팅 실행이나 크레딧 홀딩 없이 처리된다.
-
-다른 로컬 모델을 쓰려면 게이트웨이에 `GATEWAY_PRIVACY_DOCUMENT_MODEL`을 지정하고 재시작한다. 문서 검토는 고정된 루프백 주소 `127.0.0.1:11434`를 사용한다. `503`이 나오면 `/api/tags`에서 Ollama 실행 상태와 설정한 모델의 설치 여부를 확인한다.
-
-설치한 기본 모델로 이름·연락처의 치환과 금액·날짜·성과 지표 보존을 확인하려면, 프로젝트 폴더에서 합성 데이터 검증을 실행한다.
-
-```powershell
-$env:RUN_OLLAMA_PRIVACY_EVALUATION = 'true'
-.\gradlew.bat test --tests '*LocalDocumentPrivacyEvaluationTest' --rerun-tasks
-Remove-Item Env:RUN_OLLAMA_PRIVACY_EVALUATION
-```
+기본 시연에는 PostgreSQL·pgvector, Redis, WireMock을 사용한다. 계정 생성 명령을 다시 실행해도 기존 잔액은 유지된다. macOS와 Linux에서는 마지막 명령을 `./gradlew bootRun`으로 실행한다. [게이트웨이 상태](http://127.0.0.1:8080/actuator/health)가 `UP`이면 [AI 요청 검토 화면](http://localhost:8080/privacy-chat/index.html)을 연다.
 
 ## 해결하는 문제
 
@@ -172,7 +132,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/v1/chat/analyze `
     -Body ([Text.Encoding]::UTF8.GetBytes($body))
 ```
 
-응답의 `quoteId`와 구조화 프롬프트, 피드백, 토큰 상한 및 추정 절감량을 확인한다. 코드 펜스가 있는 입력은 자연어 부분을 정리하고 원본 코드 블록을 `### 대상 코드`에 원래 순서대로 넣는다. 이미 명확한 단문이거나 구조화하면 예상 비용이 늘어나는 경우에는 원래 입력과 출력 상한을 유지하며 `ALREADY_OPTIMIZED`를 반환한다. 견적은 Redis에 300초 동안 저장된다. 유사 이력 경고는 최근 하루 동안의 만료되지 않은 사용자별 로컬 해시 캐시를 조회한다. 이 범위는 Ollama 프로필을 켜도 동일하다. 승인 실행은 아래 모델 견적 선택 예제를 사용한다.
+응답의 `quoteId`와 구조화 프롬프트, 피드백, 토큰 상한 및 추정 절감량을 확인한다. 코드 펜스가 있는 입력은 자연어 부분을 정리하고 원본 코드 블록을 `### 대상 코드`에 원래 순서대로 넣는다. 이미 명확한 단문이거나 구조화하면 예상 비용이 늘어나는 경우에는 원래 입력과 출력 상한을 유지하며 `ALREADY_OPTIMIZED`를 반환한다. 견적은 Redis에 300초 동안 저장된다. 유사 이력 경고는 최근 하루 동안의 만료되지 않은 사용자별 로컬 해시 캐시를 조회한다. 승인 실행은 [모델 견적 선택 예제](#모델-견적-선택-및-실행)를 참고한다.
 
 
 ## SSE 수신 확인 정산
@@ -228,6 +188,8 @@ sequenceDiagram
 
 진단에서 PII를 발견하면 `maskedPromptPreview`를 반환하고, 견적에 저장하는 프롬프트와 실행 옵션도 마스킹한다. 견적 실행 시 호출자는 처음 제출한 원본 프롬프트를 다시 보내야 한다. 민감정보가 감지된 실행은 응답 캐시 사용을 건너뛴다.
 
+시연 화면에서는 계좌 대조나 본인 확인을 내부에서 마친 뒤 **내부 확인 결과**를 대체 정보로 선택할 수 있다. 예를 들어 계좌번호 대신 `내부 대조 결과 일치`를 적용한다. 승인 만료 시각은 미리보기에 표시되며, 만료된 승인으로 실행을 요청하면 새 미리보기를 받는다.
+
 WireMock 통합 테스트는 공급자에게 전화번호와 이메일 대신 플레이스홀더가 전달되고, 분할된 SSE 응답이 복원된 뒤에도 기존 단가로 정산되는지 검증한다.
 
 기존 로컬 PostgreSQL 볼륨에는 Step A 스키마를 적용한다. 새 볼륨은 초기 DDL을 사용한다.
@@ -248,16 +210,30 @@ Get-Content -Raw infra/postgres/005-settlement-reconciliation.sql |
 
 ## 테스트 시나리오
 
-`./gradlew test` 또는 Windows의 `.\gradlew.bat test`로 실행한다. Docker가 있어야 Testcontainers의 Redis, PostgreSQL 및 WireMock 검증이 실행된다.
+`./gradlew test` 또는 Windows의 `.\gradlew.bat test`로 실행한다. Redis·PostgreSQL·WireMock을 띄우는 Testcontainers 통합 테스트에는 Docker가 필요하다.
+
+### 요청 검토에서 개선한 동작과 검증 방법
+
+| 개선한 동작 | 검증 내용 |
+| --- | --- |
+| 코드가 섞인 요청 정리 | `PromptOptimizerGeneralizationTest`에서 NPE 예시의 인사말 삭제와 목적·제약·출력 형식 구성을 확인한다. 여러 코드 블록의 순서, 들여쓰기, CRLF와 LF, 특수문자도 원문과 비교한다. |
+| 짧거나 이미 명확한 요청의 비용 보호 | `PromptAnalysisControllerTest`에서 온보딩, 회의록, SQL, 오류 분석, 사과 메일, Redis 캐시 등 여섯 입력을 800토큰과 50토큰 상한으로 검증한다. 50토큰으로 제한한 경우 원본 복귀와 절감 0크레딧을 확인한다. `PromptOptimizerGeneralizationTest`는 비용이 1크레딧만 증가해도 복귀하는 경우와 더 비싼 경량 모델을 제외하는 경우를 확인한다. |
+| 민감정보와 필수 조건 보존 | CS 환불 예시에서 이름·연락처·계좌번호의 마스킹과 영업일 기준 처리 기한을 함께 검증한다. 결제 요약처럼 이미 명확한 단문은 원문과 출력 상한을 유지한다. |
+| 요청 의도와 비교 대상 추출 | NPE·중복 환불은 원인 분석으로, Saga·Outbox 요청은 설계 및 코드 작성으로 분류한다. 기술 이름을 단순히 나열한 문장과 비교 의도가 명시된 문장을 각각 검증한다. |
+| 검토 결과와 승인 실행 연결 | 분석 API 테스트에서 원본과 옵션별 예상 비용을 확인한다. `SelectedCompletionTest`는 선택한 견적의 모델과 프롬프트 사용, 거절 시 원본 실행, 타 사용자의 견적 사용 거부를 검증한다. |
+
+로컬 브라우저에서는 NPE 예시를 실제로 입력해 **요청 검토** 후 인사말이 제거되고 **대상 코드**가 입력한 코드 블록과 일치하는 것을 확인했다. 검토가 열린 상태에서 메시지를 수정하면 기존 결과와 승인이 지워지고, 다시 검토할 수 있는 흐름도 확인했다.
+
+### 게이트웨이 실행과 정산
 
 | 시나리오 | 합격 기준 |
 | --- | --- |
 | 동시 홀딩 | 1,000 크레딧으로 800 크레딧 홀딩 20건을 요청하면 1건만 승인된다. API의 잔액 부족은 402다. |
 | SSE 중간 취소 | 단가 1에서 2,000 크레딧을 홀딩하고 500토큰을 전달한 뒤 취소하면 500 크레딧을 청구하고 1,500 크레딧을 반환한다. |
-| 폴백 단가 | WireMock 요청의 절반에 오류 또는 지연을 주입하면 해당 요청을 폴백 단가로 정산한다. |
-| Pre-flight 승인 및 거절 | Step C에서 구조화 요청의 홀딩과 `saved_tokens`, 거절 시 원본 기준 과금과 절감량 0을 검증한다. |
+| 폴백 단가 | WireMock으로 기본 모델에 오류 또는 지연을 주입하면 폴백 단가로 정산한다. |
+| 승인 및 거절 | 구조화 요청의 홀딩과 `saved_tokens`를 검증한다. 거절하면 원본으로 과금하며 절감량은 0이다. |
 
-k6 부하 테스트와 실측 결과는 별도 검증 단계에서 추가한다.
+2026-12-14 Windows 로컬 검증에서 78개가 통과했다. Docker 통합 24개와 실모델을 사용하는 선택 문서 평가 1개는 건너뛰었다. 성능 검증 명령과 실측 결과는 [k6 부하 테스트 재현](#phase-4-부하-테스트-재현)에 있다.
 
 ## 패키지 구조
 
@@ -280,9 +256,36 @@ com.example.llmledger
 
 도메인은 Spring과 저장소에 의존하지 않는다. 애플리케이션 계층은 포트를 통해 외부 시스템에 접근하고, 어댑터가 포트를 구현한다. 각 하위 패키지는 해당 Phase에서 구현과 함께 추가한다.
 
-## 선택 사항 · Ollama 폴백과 임베딩
+## 선택 기능 설정
 
-Compose의 `--profile ollama`는 Ollama 컨테이너를 실행한다. Spring의 `ollama` 프로필은 `gateway` 모델의 폴백과 응답 캐시 임베딩을 Ollama로 변경한다. 카탈로그에 등록된 모델의 폴백은 각 공급자의 실행 계획을 따르며, 캐시가 활성화된 요청은 같은 임베딩 설정을 사용한다.
+### 로컬 문서 검토 API
+
+이력서나 자유문에서 간접 식별 단서를 찾으려면 Ollama와 문서 모델을 준비하고 `POST /v1/chat/privacy/document-preview`를 호출한다. 게이트웨이는 규칙으로 탐지한 직접 식별자를 먼저 가리고, Ollama가 반환한 후보를 바탕으로 문서를 가명 처리한다. 응답은 `text`에 담긴다.
+
+```powershell
+docker compose --profile ollama up -d ollama
+docker compose --profile ollama exec ollama ollama pull qwen2.5:7b
+Invoke-RestMethod http://127.0.0.1:11434/api/tags
+
+$body = @{ text = '고객명: 홍길동. 125,000원 결제 상담 기록을 검토해 줘.' } | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/v1/chat/privacy/document-preview `
+    -Headers @{ 'X-User-Id' = '00000000-0000-4000-8000-000000000002' } `
+    -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
+
+이미 [Ollama](https://ollama.com/download)를 직접 실행 중이면 Compose 명령 대신 `ollama pull qwen2.5:7b`로 모델을 받는다. 이 API는 기본 Spring 구성에서 사용 가능하며 고정된 루프백 주소 `127.0.0.1:11434`로 연결한다. 다른 로컬 문서 모델은 `GATEWAY_PRIVACY_DOCUMENT_MODEL`에 지정한다. 응답이 `503`이면 Ollama가 실행 중인지와 필요한 모델이 `/api/tags`에 표시되는지 확인한다.
+
+`LocalDocumentPrivacyHttpTest`는 로컬 HTTP 스텁을 사용해 모델에 마스킹된 텍스트가 전달되는지, 응답 후보를 정확히 치환하는지, 잘못된 응답에 `503`을 반환하는지 검증한다. 설치한 `qwen2.5:7b`로 합성 문서를 평가하려면 다음을 실행한다.
+
+```powershell
+$env:RUN_OLLAMA_PRIVACY_EVALUATION = 'true'
+.\gradlew.bat test --tests '*LocalDocumentPrivacyEvaluationTest' --rerun-tasks
+Remove-Item Env:RUN_OLLAMA_PRIVACY_EVALUATION
+```
+
+### Ollama 폴백과 응답 캐시 임베딩
+
+Compose의 `--profile ollama`는 Ollama 컨테이너를 실행한다. Spring의 `ollama` 프로필은 `gateway` 모델의 폴백과 응답 캐시 임베딩을 Ollama로 변경한다. 카탈로그에 등록된 모델의 폴백은 각 공급자의 실행 계획을 따르며, 캐시가 활성화된 요청은 같은 임베딩 설정을 사용한다. 진단 API의 유사 이력 조회는 사용자별 로컬 해시 캐시를 기준으로 한다.
 
 아래는 Compose로 Ollama를 실행하는 예다. 네이티브 Ollama를 실행 중이면 컨테이너 시작을 건너뛰고 `ollama pull`로 두 모델을 내려받는다. 기존 게이트웨이가 실행 중이면 종료한 뒤 프로필을 적용해 시작한다.
 
@@ -318,7 +321,7 @@ Invoke-RestMethod http://127.0.0.1:8080/v1/credits/00000000-0000-4000-8000-00000
 docker compose exec postgres psql -U gateway -d gateway -c "SELECT status, billing_source, streamed_tokens, reserved_credits, charged_credits, released_credits FROM settlement_ledger WHERE idempotency_key = '$requestId';"
 ```
 
-- 위 요청을 새 UUID로 반복하면 원장에 `CACHE_HIT`가 기록된다. 기본 임베딩은 무료 로컬 검증용 단어 해시 벡터다. 문장 의미를 비교하려면 Ollama 프로필을 사용한다.
+- 위 요청을 새 UUID로 반복하면 원장에 `CACHE_HIT`가 기록된다. 이 예제는 기본 단어 해시 임베딩을 사용한다.
 - 프롬프트를 `phase3-rate-limit`, `phase3-server-error` 또는 `phase3-slow`로 바꾸고 `"cache":false`를 추가하면 WireMock의 429, 503, 2초 지연에 대해 `FALLBACK` 정산을 확인할 수 있다.
 - `"stream":false`는 JSON 응답을 반환한다. 같은 UUID를 다시 제출하면 409, 현재 가용 잔액을 초과하면 402다. 라이브 스트림 중에는 첫 응답 이후의 장애에서 해당 SSE 연결을 종료하고 부분 정산한다.
 - 단가는 토큰당 메인 3, 폴백 2, 캐시 1 크레딧이다. 홀딩은 프롬프트와 `max_tokens`를 가장 비싼 단가로 계산한다. 성공은 프롬프트와 출력 토큰을, 취소 또는 실패는 이미 응답 파이프라인에 넘긴 출력 토큰을 과금한다. 토큰 수는 게이트웨이의 JTokkit 추정치로, 공급자별 토크나이저 또는 메시지 프레이밍과 차이가 날 수 있다.
