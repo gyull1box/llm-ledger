@@ -178,8 +178,8 @@ class PromptAnalysisControllerTest {
 
     @Test
     void masksVehicleNumberAndKeepsTheClearLookupWithinTheOriginalCost() {
-        var quote = meteredAnalysis("고객명이 김간동인 사람 차량번호 34가3440의 비용 정보 3402020원에 대해 검색해줘", 800);
-        String masked = "고객명이 김간동인 사람 차량번호 <CAR_NUMBER_1>의 비용 정보 3402020원에 대해 검색해줘";
+        var quote = meteredAnalysis("고객명이 예시인이고 차량번호 00가0000의 비용 정보 3402020원을 검색해줘", 800);
+        String masked = "고객명이 예시인이고 차량번호 <CAR_NUMBER_1>의 비용 정보 3402020원을 검색해줘";
         assertEquals(masked, quote.maskedPromptPreview());
         assertEquals(masked, quote.structuredOptimizedPrompt());
         assertTrue(types(quote).containsAll(List.of(FeedbackType.PII_MASKED_WARNING, FeedbackType.ALREADY_OPTIMIZED)));
@@ -188,9 +188,9 @@ class PromptAnalysisControllerTest {
 
     @Test
     void normalizesRefundInstructionsWithoutLosingMaskedContactsOrTheDeadline() {
-        String prompt = "방금 고객님이 이메일 test.user@gmail.com 이랑 계좌 110-987-654321 보내주셨어요. "
+        String prompt = "방금 고객님이 이메일 test.user@example.com 이랑 계좌 000-000-000000 보내주셨어요. "
             + "영업일 기준 2일 안에 환불 입금된다는 안내 문자 정중하게 써주세요. "
-            + "급한 문의는 대표번호 1588-1234로 연락 달라고 꼭 넣어주세요.";
+            + "급한 문의는 대표번호 1588-0000으로 연락 달라고 꼭 넣어주세요.";
         var quote = meteredAnalysis(prompt, 800);
         String result = quote.structuredOptimizedPrompt();
         String constraints = result.split("\n\n### ")[1];
@@ -201,8 +201,8 @@ class PromptAnalysisControllerTest {
         for (String token : List.of("<EMAIL_1>", "<ACCOUNT_1>", "<PHONE_1>")) {
             assertEquals(1, result.split(token, -1).length - 1, result);
         }
-        for (String removed : List.of("넣어주세요", "써주세요", "주셨어요", "달라고", "test.user@gmail.com",
-                "110-987-654321", "1588-1234")) {
+        for (String removed : List.of("넣어주세요", "써주세요", "주셨어요", "달라고", "test.user@example.com",
+                "000-000-000000", "1588-0000")) {
             assertFalse(result.contains(removed), result);
         }
         assertTrue(quote.costComparison().options().getLast().savedCredits() > 0);
@@ -291,7 +291,7 @@ class PromptAnalysisControllerTest {
     @Test
     void masksSensitiveDataBeforeHistoryLookupAndHidesTheInternalFingerprint() {
         String masked = "연락처 <PHONE_1>, 메일 <EMAIL_1>";
-        var quote = analyze("연락처 010-1234-5678, 메일 pii-test@example.com", 1500, (user, input) -> {
+        var quote = analyze("연락처 010-0000-0000, 메일 pii-test@example.com", 1500, (user, input) -> {
             assertEquals(masked, input);
             return Mono.empty();
         });

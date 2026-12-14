@@ -60,16 +60,17 @@ final class PromptDetails {
         "환불.{0,24}(?:두\\s*번|2\\s*회|중복).{0,12}(?:실행|처리)|(?:두\\s*번|2\\s*회|중복).{0,12}환불");
     private static final Pattern TWICE = Pattern.compile("두\\s*번|2\\s*회");
     private static final Pattern DISCONNECTED_CLIENT = Pattern.compile(
-        "클라이언트.{0,30}(?:창\\s*닫|연결.{0,8}(?:종료|끊)|연결\\s*해제|끊길\\s*때)");
+        "클라이언트.{0,30}(?:창을?\\s*닫|연결.{0,8}(?:종료|끊)|연결\\s*해제|끊길\\s*때)");
     private static final Pattern NPE = Pattern.compile("\\b(?:NPE|NullPointerException)\\b");
     private static final Pattern REDIS_CLIENT = Pattern.compile("(?i)\\b(?:redisTemplate|reactiveRedisTemplate|redis)\\s*\\.");
     private static final Pattern JAVA_FENCE = Pattern.compile("^\\h*`{3,}java\\h*(?:\\R|(?:\\\\r)?\\\\n)", Pattern.CASE_INSENSITIVE);
     private static final Pattern INCREASED_BALANCE = Pattern.compile("돈이\\s*늘어|잔액.{0,10}(?:증가|늘어)");
     private static final Pattern REFUND_REPORT = Pattern.compile(
-        "Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 (?<sporadic>간헐적으로 )?"
-            + "Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요");
+        "Spring WebFlux(?:로)? SSE 스트리밍 (?:중|짰는데) 클라이언트가 브라우저 창을? 닫으면 "
+            + "(?<sporadic>간헐적으로 )?Redis 잔액 환불이 (?:두 번|2회) 실행(?:돼서|되어) "
+            + "(?:마이너스 잔액이 아니라 오히려 )?(?:돈|잔액)이 (?:늘어나요|증가합니다)");
     private static final Pattern REFUND_REMEDIES = Pattern.compile(
-        "AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드");
+        "AtomicBoolean(?: 써야 할지 Lua Script에서 막아야 할지|과 Lua Script를 비교하고) 원인(?:이랑|과) 해결 코드를?");
     static final String REFUND_FOCUS = "불필요한 서론 없이 기술적 근본 원인과 해결 코드 중심으로 간결하게 제시";
     static final String REFUND_FORMAT =
         "1) 중복 실행 발생 원인 요약 → 2) AtomicBoolean vs Lua Script 트레이드오프 비교 → 3) 수정 코드 예시 순으로 작성";

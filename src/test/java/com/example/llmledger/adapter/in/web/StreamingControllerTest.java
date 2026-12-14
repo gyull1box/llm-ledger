@@ -51,7 +51,7 @@ class StreamingControllerTest {
         String requestId = UUID.randomUUID().toString();
         String userId = UUID.randomUUID().toString();
         String request = """
-            {"model":"gateway","messages":[{"role":"user","content":"고객명: 홍길동, 결제 125000원, 날짜 2026-12-11"}],"max_tokens":800,"stream":true}
+            {"model":"gateway","messages":[{"role":"user","content":"고객명: 예시인, 결제 125000원, 날짜 2026-12-11"}],"max_tokens":800,"stream":true}
             """;
         var review = completion(client, userId, requestId, request)
             .exchange().expectStatus().isEqualTo(428)
@@ -64,7 +64,7 @@ class StreamingControllerTest {
         completion(client, userId, UUID.randomUUID().toString(), request)
             .header("X-Privacy-Approval", review.review().approvalId())
             .exchange().expectStatus().isEqualTo(428);
-        completion(client, userId, requestId, request.replace("홍길동", "김철수"))
+        completion(client, userId, requestId, request.replace("예시인", "가상인"))
             .header("X-Privacy-Approval", review.review().approvalId())
             .exchange().expectStatus().isEqualTo(428);
         completion(client, userId, requestId, request)

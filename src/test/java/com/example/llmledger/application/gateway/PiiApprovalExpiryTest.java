@@ -14,7 +14,7 @@ class PiiApprovalExpiryTest {
     void rejectsExpiredApprovalAndSignsTheExpiration() {
         var user = UUID.randomUUID();
         var request = UUID.randomUUID();
-        var input = ChatInput.text("고객명: 홍길동");
+        var input = ChatInput.text("고객명: 예시인");
         var issuedAt = Instant.parse("2026-12-11T01:00:00Z");
         var original = PiiGuardService.review(user, request, "chat", input, null, issuedAt);
         assertEquals(issuedAt.plusSeconds(300), original.expiresAt());

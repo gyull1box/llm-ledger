@@ -54,12 +54,12 @@ class PromptOptimizerTest {
     @Test
     void extractsCommuteIntentAndUsesTheRankedRouteTemplate() {
         String prompt = optimizer.analyze(
-            "집에 가고 싶다. 빨리 가고 싶다. 오후 5시에 퇴근인데 여긴 방배카페골목이고 집은 길음역임. 어떻게 해야 가장 빨리 갈 수 있나",
+            "집에 가고 싶다. 빨리 가고 싶다. 오후 5시에 퇴근인데 여긴 가상업무단지이고 집은 예시중앙역임. 어떻게 해야 가장 빨리 갈 수 있나",
             800).prompt();
 
         assertTrue(prompt.startsWith("### 1. 목적 및 대상"));
-        assertTrue(prompt.contains("- 출발지: 방배카페골목"));
-        assertTrue(prompt.contains("- 도착지: 길음역"));
+        assertTrue(prompt.contains("- 출발지: 가상업무단지"));
+        assertTrue(prompt.contains("- 도착지: 예시중앙역"));
         assertTrue(prompt.contains("- 출발 시각: 17:00"));
         assertTrue(prompt.contains("퇴근 시간대 (17:00)의 교통 정체와 혼잡도 고려"));
         assertTrue(prompt.contains("불필요한 서론 없이 핵심 결론만 간결하게 제시"));
@@ -70,10 +70,10 @@ class PromptOptimizerTest {
 
     @Test
     void extractsDirectRoutesAndKeepsExtraUserConstraints() {
-        assertTrue(optimizer.analyze("방배카페골목에서 길음역까지 빠른 경로를 추천해줘.", 800)
-            .prompt().contains("- 도착지: 길음역"));
+        assertTrue(optimizer.analyze("가상업무단지에서 예시중앙역까지 빠른 경로를 추천해줘.", 800)
+            .prompt().contains("- 도착지: 예시중앙역"));
         assertTrue(optimizer.analyze(
-            "오후 5시에 퇴근인데 여긴 방배카페골목이고 집은 길음역임. 가장 빨리 갈 수 있나? 택시는 제외해줘.", 800)
+            "오후 5시에 퇴근인데 여긴 가상업무단지이고 집은 예시중앙역임. 가장 빨리 갈 수 있나? 택시는 제외해줘.", 800)
             .prompt().contains("- 필수 조건: 택시는 제외"));
     }
 

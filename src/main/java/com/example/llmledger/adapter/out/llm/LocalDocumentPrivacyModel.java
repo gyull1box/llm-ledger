@@ -26,8 +26,8 @@ public final class LocalDocumentPrivacyModel {
         기존 <...> 토큰, 숫자가 포함된 구간, 경력 연차, 날짜, 금액, 성과 지표, 직무, 기술 스택,
         사용자 요청 문구는 후보에 포함하지 않는다. 식별 가능한 가장 짧은 구간만 복사한다.
         후보가 없으면 {"candidates":[]}를 출력한다.
-        예시 입력은 "서류를 검토해줘. 은하데이터에서 5년 일했고 매출이 12% 늘었다. 연락처 <PHONE_1>."이다.
-        예시 정답은 {"candidates":[{"text":"은하데이터","kind":"COMPANY"}]}이다.
+        예시 입력은 "서류를 검토해줘. 예시데이터에서 5년 일했고 매출이 12% 늘었다. 연락처 <PHONE_1>."이다.
+        예시 정답은 {"candidates":[{"text":"예시데이터","kind":"COMPANY"}]}이다.
         현재 입력에서 조사 없이 고유명사만 복사하고 이미 가린 연락처는 건너뛴다.
         """;
     private static final String OUTPUT_SCHEMA = """

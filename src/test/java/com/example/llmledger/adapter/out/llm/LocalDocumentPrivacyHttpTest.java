@@ -35,9 +35,9 @@ class LocalDocumentPrivacyHttpTest {
     @Test
     void sendsOnlyMaskedTextAndReturnsAnExactReplacementWithNoStore() throws IOException {
         var client = client("""
-            {"candidates":[{"text":"한빛소프트","kind":"COMPANY"},{"text":"18%","kind":"RARE_DETAIL"},{"text":"<PHONE_1>","kind":"PERSON"}]}
+            {"candidates":[{"text":"예시소프트","kind":"COMPANY"},{"text":"18%","kind":"RARE_DETAIL"},{"text":"<PHONE_1>","kind":"PERSON"}]}
             """);
-        var result = request(client, "한빛소프트에서 7년 일했고, 18% 성장했다. 010-1234-5678 sk-live-9876543210")
+        var result = request(client, "예시소프트에서 7년 일했고, 18% 성장했다. 010-0000-0000 sk-test-0000000000")
             .expectStatus().isOk()
             .expectHeader().valueEquals("Cache-Control", "no-store")
             .expectBody(DocumentPrivacyController.Preview.class).returnResult().getResponseBody();
@@ -47,10 +47,10 @@ class LocalDocumentPrivacyHttpTest {
         assertEquals("qwen2.5:7b", payload.path("model").asString());
         assertTrue(payload.path("stream").asBoolean());
         assertEquals("candidates", payload.path("format").path("required").get(0).asString());
-        assertEquals("한빛소프트에서 7년 일했고, 18% 성장했다. <PHONE_1> <API_KEY_1>",
+        assertEquals("예시소프트에서 7년 일했고, 18% 성장했다. <PHONE_1> <API_KEY_1>",
             payload.path("messages").get(1).path("content").asString());
-        assertFalse(received.get().contains("010-1234-5678"));
-        assertFalse(received.get().contains("sk-live-9876543210"));
+        assertFalse(received.get().contains("010-0000-0000"));
+        assertFalse(received.get().contains("sk-test-0000000000"));
     }
 
     @Test

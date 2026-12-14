@@ -31,7 +31,7 @@ class ComprehensivePreflightVerificationTest {
 
     @Test
     void cleansAndMasksTheShortMonthlySettlementLookup() {
-        String input = "안녕하세요! 너무 급해서 그런데요, 고객 연락처 010-5555-8888이고 차량번호 123나4567인 건 "
+        String input = "안녕하세요! 너무 급해서 그런데요, 고객 연락처 010-0000-0000이고 차량번호 000나0000인 건 "
             + "이번 달 정산 내역 좀 빨리 조회해 주세요. 감사합니다!";
         verify(input, 800, quote -> {
             assertEquals("고객 연락처 <PHONE_1>이고 차량번호 <CAR_NUMBER_1>인 건 이번 달 정산 내역 조회해 주세요.",
@@ -56,13 +56,13 @@ class ComprehensivePreflightVerificationTest {
 
     @Test
     void keepsRefundTimingInTheAnonymizedDraftRequest() {
-        String input = "방금 고객님(이메일 user.kim@example.com, 계좌 110-456-789012)이 이중 출금됐다고 문의하셨습니다. "
+        String input = "방금 고객님(이메일 refund@example.com, 계좌 000-000-000000)이 이중 출금됐다고 문의하셨습니다. "
             + "영업일 기준 3일 내 환불된다는 안내 메일 초안 정중하게 작성해줘.";
         verify(input, 800, quote -> {
             assertFeedback(quote, FeedbackType.PII_MASKED_WARNING);
             assertContains(quote, "<EMAIL_1>", "<ACCOUNT_1>", "영업일 기준 3일", "활용 가능한 초안");
-            assertFalse(quote.structuredOptimizedPrompt().contains("user.kim@example.com"));
-            assertFalse(quote.structuredOptimizedPrompt().contains("110-456-789012"));
+            assertFalse(quote.structuredOptimizedPrompt().contains("refund@example.com"));
+            assertFalse(quote.structuredOptimizedPrompt().contains("000-000-000000"));
         });
     }
 
@@ -73,7 +73,7 @@ class ComprehensivePreflightVerificationTest {
         String lineBreak = escapedLineBreaks ? "\\n" : "\n";
         String code = String.join(lineBreak, fence + "java", "public Mono<Long> release(String key) {",
             "  return redisTemplate.opsForValue().increment(key, 100L);", "}", fence);
-        String input = "아 진짜 미치겠네 왜 NPE가 자꾸 터지죠? 아래 WebFlux 코드에서 클라이언트 끊길 때 터지는 원인 좀 알려주세요."
+        String input = "아 진짜 미치겠네 NPE가 반복됩니다. WebFlux 코드에서 클라이언트 연결 종료 시 발생하는 오류의 원인을 알려주세요."
             + lineBreak + code + lineBreak + " \t 감사합니다.  ";
         verify(input, 800, quote -> {
             assertFeedback(quote, FeedbackType.BOILERPLATE_REMOVED);
@@ -126,7 +126,7 @@ class ComprehensivePreflightVerificationTest {
 
     @Test
     void costFallbackOnlyDiscardsStructure() {
-        String input = "안녕하세요! 고객사명: 가상자동차, 차량번호 123허4567의 정산 원인과 Redis 로그를 알려주세요. 감사합니다.";
+        String input = "안녕하세요! 고객사명: 가상자동차, 차량번호 000허0000의 정산 원인과 Redis 로그를 알려주세요. 감사합니다.";
         verify(input, 50, quote -> {
             assertEquals("고객사명: <ORG_1>, 차량번호 <CAR_NUMBER_1>의 정산 원인과 Redis 로그를 알려주세요.",
                 quote.structuredOptimizedPrompt());

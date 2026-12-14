@@ -30,7 +30,7 @@
         }
       },
       {
-        "doesNotMatch": "(?s).*(홍길동|010-1234-5678|pii-test@example\\.com).*"
+        "doesNotMatch": "(?s).*(예시인|010-0000-0000|pii-test@example\\.com).*"
       }
     ]
   },

@@ -344,7 +344,7 @@ async function execute(request, approvalId, reviewOnly = false) {
 }
 
 byId("load-example").addEventListener("click", () => {
-  const example = "아 진짜 왜 이러지? 지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요. AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.";
+  const example = "Spring WebFlux SSE 스트리밍 중 클라이언트가 브라우저 창을 닫으면 간헐적으로 Redis 잔액 환불이 두 번 실행되어 잔액이 증가합니다. AtomicBoolean과 Lua Script를 비교하고 원인과 해결 코드를 알려주세요.";
   if (pending) {
     returnToDraft("이전 검토를 취소하고 예시를 불러왔습니다.", example);
     return;

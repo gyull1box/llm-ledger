@@ -657,7 +657,7 @@ class GatewayContainersTest {
     void masksApprovedPromptAtWireMockAndRestoresSplitSsePlaceholders() {
         UUID user = UUID.randomUUID();
         UUID id = UUID.randomUUID();
-        String prompt = "pii-split-fixture 고객명: 홍길동, 연락처 010-1234-5678 및 pii-test@example.com";
+        String prompt = "pii-split-fixture 고객명: 예시인, 연락처 010-0000-0000 및 pii-test@example.com";
         var flow = meteredFlow();
         var exercise = seed(user, 1_000_000).then(flow.preflight().analyze(user, prompt, 100, "gpt-4o-mini"))
             .flatMap(quote -> {
@@ -665,14 +665,14 @@ class GatewayContainersTest {
                 assertTrue(quote.maskedPromptPreview().contains("<PHONE_1> 및 <EMAIL_1>"));
                 assertTrue(quote.maskedPromptPreview().contains("<NAME_1>"));
                 return flow.quotes().find(user, quote.quoteId()).flatMap(stored -> {
-                    assertTrue(!stored.originalPrompt().contains("010-1234-5678"));
+                    assertTrue(!stored.originalPrompt().contains("010-0000-0000"));
                     assertTrue(!stored.structuredOptimizedPrompt().contains("pii-test@example.com"));
                     return flow.execution().resolve(new CompletionExecution.Command(id, user, HASH, quote.requestedModel(),
                         ChatInput.text(prompt), 100, true, quote.quoteId(), Id.OPT_2_PROMPT_ONLY, true));
                 });
             })
             .flatMap(run -> run.output().collectList())
-            .doOnNext(parts -> assertEquals("홍길동의 연락처는 010-1234-5678 및 pii-test@example.com 입니다.", String.join("", parts)))
+            .doOnNext(parts -> assertEquals("예시인의 연락처는 010-0000-0000 및 pii-test@example.com 입니다.", String.join("", parts)))
             .then(relay.flush()).then(meteredRow(id));
         StepVerifier.create(exercise).assertNext(row -> {
             assertEquals("SETTLED", row.get("status"));
