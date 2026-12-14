@@ -334,11 +334,13 @@ final class PromptDetails {
         } else if (incidentPurpose != null) {
             purpose = incidentPurpose;
         }
-        if (("초안 작성".equals(intentTitle) || "핵심 요약".equals(intentTitle)) && purpose.endsWith(" " + intentTitle)) {
+        if (("초안 작성".equals(intentTitle) || "핵심 요약".equals(intentTitle) || "구현".equals(intentTitle))
+                && purpose.endsWith(" " + intentTitle)) {
             String subject = purpose.substring(0, purpose.length() - intentTitle.length() - 1)
                 .replaceFirst("[을를]$", "").strip();
             for (String goal : goals) {
-                String request = requirement(goal).replaceFirst("[을를]?\\s+(?:작성|정리|요약)$", "");
+                String request = requirement(goal).replaceFirst("[을를]?\\s+(?:작성|정리|요약|구현)$", "")
+                    .replaceFirst("[을를]$", "");
                 if (request.equals(subject)) {
                     represented.add(goal);
                     purpose = subject + " " + intentTitle;

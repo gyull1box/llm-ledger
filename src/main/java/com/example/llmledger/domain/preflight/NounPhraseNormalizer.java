@@ -33,7 +33,7 @@ final class NounPhraseNormalizer {
             + "(?:고\\s*있(?:는데|어요|습니다|네요)|는데|네요|요|죠|고)$");
     private static final Pattern DUTY = Pattern.compile("([가-힣]{2,10})해야\\s*(?:합니다|해요|돼요|하는데|됩니다)$");
     private static final Pattern IMPERATIVE = Pattern.compile(
-        "(넣어|적어|담아|빼|지워|보여|보내|바꿔|바꾸어|고쳐|살펴봐|봐|찾아|줄여|늘려)\\s*(?:줘요?|주세요|주시겠어요|주실래요)$");
+        "(넣어|적어|담아|빼|지워|보여|보내|바꿔|바꾸어|고쳐|살펴봐|봐|찾아|줄여|늘려|잠가)\\s*(?:줘요?|주세요|주시겠어요|주실래요)$");
     private static final Pattern FORBIDDEN = Pattern.compile(
         "(바꾸|[가-힣]{2,8}하)(?:면\\s*안\\s*(?:돼요|됩니다)|지\\s*마세요)$");
     private static final Pattern PREDICATE = Pattern.compile(
@@ -119,6 +119,7 @@ final class NounPhraseNormalizer {
                 case "찾아" -> "검색";
                 case "줄여" -> "축소";
                 case "늘려" -> "확대";
+                case "잠가" -> "잠금";
                 default -> "검토";
             };
             return (object(nominal.substring(0, command.start())) + " " + action).strip();

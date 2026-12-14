@@ -165,9 +165,15 @@ public final class PromptRules {
         boolean lookup = lookupIsPrimary(prepared.sentences());
         var intent = classifyIntent(prose, hasCode || prepared.log().present(), lookup,
             prepared.sentences().stream().anyMatch(clause -> RequestClauses.explanation(clause).isPresent()));
-        boolean architecture = intent == Intent.GENERATION_DRAFT && PromptDetails.requestsArchitecture(prose);
+        boolean implementation = !hasCode && !prepared.log().present() && Clarification.requestsImplementation(prepared);
+        if (implementation && (intent == Intent.SUMMARY_EXTRACT
+                || prepared.sentences().stream().anyMatch(Clarification::isGuideField))) {
+            intent = Intent.GENERATION_DRAFT;
+        }
+        boolean architecture = intent == Intent.GENERATION_DRAFT && PromptDetails.requestsArchitecture(prose)
+            && (!implementation || prose.matches("(?s).*(?:아키텍처|패턴|설계).*"));
         var complexity = new TaskComplexityClassifier().classify(prepared.cleanedText(), inputTokens);
-        return new Classified(prepared, intent, architecture, complexity, inputTokens);
+        return new Classified(prepared, intent, architecture, implementation, complexity, inputTokens);
     }
 
     public Result format(Classified classified, int maxTokens) {
@@ -179,8 +185,9 @@ public final class PromptRules {
         String prose = prepared.prose();
         var separated = prepared.input().code();
         var feedback = prepared.feedback();
-        if (Clarification.needed(prepared)) {
-            return Clarification.request(prepared, maxTokens);
+        var clarification = Clarification.assess(classified, maxTokens);
+        if (clarification.isPresent()) {
+            return clarification.get();
         }
         if (ReadmeAuditRules.isStructured(prose)) {
             return new Result(prepared.cleanedText(), maxTokens, new Quality(100, 100), feedback);
@@ -203,7 +210,8 @@ public final class PromptRules {
                 return new Result(focused.get(), halfBudget(maxTokens), new Quality(90, 100), notes);
             }
         }
-        boolean structuredIntent = classified.architecture() || prepared.log().present() || EXPLICIT_COMPARISON.matcher(prose).find()
+        boolean structuredIntent = classified.architecture() || classified.implementation()
+            || prepared.log().present() || EXPLICIT_COMPARISON.matcher(prose).find()
             || PromptDetails.hasNamedComparison(prose);
         if (!separated.hasCode() && !structuredIntent && !FAST_ROUTE.matcher(prose).matches() && !DIRECT_ROUTE.matcher(prose).matches()
                 && isClearSingleRequest(prepared)) {
@@ -322,7 +330,16 @@ public final class PromptRules {
 
         var formats = new LinkedHashSet<String>();
         var lengths = new LinkedHashSet<String>();
+        boolean implementation = classified.intent() == Intent.GENERATION_DRAFT && !classified.architecture()
+            && classified.implementation();
+        var requirements = new ArrayList<String>();
         for (String sentence : contentSentences) {
+            if (implementation && Clarification.isGuideField(sentence)) {
+                // JSON in an API input field describes the implementation, not the format of the answer.
+                slots.get(Slot.CONSTRAINT).add(sentence);
+                continue;
+            }
+            requirements.add(sentence);
             var example = RequestClauses.example(sentence);
             if (example.isPresent()) {
                 formats.add(example.get());
@@ -350,6 +367,8 @@ public final class PromptRules {
             defaultFormat = intent.format;
             if (architectureRequest) {
                 defaultFormat = PromptDetails.ARCHITECTURE_FORMAT;
+            } else if (implementation) {
+                defaultFormat = "구성: 구현 코드 → 동작 확인 방법";
             } else if (intent == Intent.COMPARISON_DECISION && PromptDetails.hasNamedComparison(cleaned)) {
                 defaultFormat = "구성: 선택지별 장단점 비교 → 요구 조건에 맞는 선택과 근거";
             } else if (log.present()) {
@@ -372,7 +391,8 @@ public final class PromptRules {
             var goals = List.copyOf(slots.get(Slot.GOAL));
             var audience = goals.stream().filter(goal -> AUDIENCE.matcher(goal).find()).toList();
             var objectives = goals.stream().filter(goal -> !audience.contains(goal)).toList();
-            var details = PromptDetails.extract(String.join("\n", contentSentences), objectives, contentSentences, intent.title, architectureRequest,
+            var details = PromptDetails.extract(String.join("\n", requirements), objectives, requirements,
+                implementation ? "구현" : intent.title, architectureRequest,
                 prepared.input().code().blocks());
             var conditions = slots.get(Slot.CONSTRAINT);
             conditions.removeIf(condition -> details.represented().contains(condition) || details.constraints().stream()
@@ -627,7 +647,7 @@ public final class PromptRules {
     public record Prepared(ProtectedPrompt input, String cleanedText, String prose, List<String> sentences,
                            List<Feedback> feedback, DiagnosticLog log) {}
 
-    public record Classified(Prepared prepared, Intent intent, boolean architecture, TaskComplexity complexity,
+    public record Classified(Prepared prepared, Intent intent, boolean architecture, boolean implementation, TaskComplexity complexity,
                              int inputTokens) {}
     public record Result(String prompt, int maxTokens, Quality quality, List<Feedback> feedback) {
         public Result {

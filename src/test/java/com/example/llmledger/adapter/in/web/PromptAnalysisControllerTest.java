@@ -94,6 +94,63 @@ class PromptAnalysisControllerTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {
+        "로그인 기능 만들어줘", "장바구니 구현해 줘", "회원 관리 API 개발해 주세요.",
+        "파일 업로드 코드를 짜줘", "Spring Boot로 알림 기능 구현해줘.", "코드 작성 부탁드립니다.",
+        "새 프로젝트입니다. 검색 기능을 만들어 주세요. 알아서 잘 부탁해요.",
+        "자바로 코드 하나 짜줄 수 있을까요?", "로그인 기능 만들어줘\n배경: 사내 관리 화면에서 운영 담당자가 사용할 기능입니다.",
+        "Spring Boot 기반 결제 기능 만들어줘."
+    })
+    void asksForImplementationContextBeforeAnyBudgetOrModelChange(String prompt) {
+        for (int budget : List.of(50, 800)) {
+            var quote = meteredAnalysis(prompt, budget);
+            assertTrue(types(quote).containsAll(List.of(FeedbackType.BROAD_REQUEST, FeedbackType.MISSING_CONSTRAINTS)), prompt);
+            assertFalse(types(quote).contains(FeedbackType.CONTEXT_REORDERED));
+            assertEquals(prompt, quote.structuredOptimizedPrompt());
+            assertEquals(budget, quote.optimizedMaxTokens());
+            assertEquals(0, quote.estimate().savedTokens());
+            assertEquals(Id.OPT_3_ORIGINAL, quote.recommendedOptionId());
+            var guides = quote.feedback().stream().filter(item -> item.type() == FeedbackType.GUIDE_EXAMPLE)
+                .map(PromptQuote.Feedback::message).toList();
+            for (var category : List.of("배경", "환경", "범위", "입출력", "예외 처리")) {
+                assertTrue(guides.stream().anyMatch(guide -> guide.startsWith(category + ": ")), guides.toString());
+            }
+            assertFalse(guides.stream().anyMatch(guide -> guide.contains("첨부한 자료")));
+            for (var option : quote.costComparison().options()) {
+                assertEquals(quote.costComparison().baselineOriginal(), option.estimate());
+                assertEquals(0L, option.savedCredits());
+                assertEquals("0.0%", option.savingRate());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "로그인 기능 만들어줘. 이메일과 비밀번호를 입력받아 인증에 성공하면 세션을 발급해 주세요.",
+        "로그인 기능을 만들어줘. 5회 실패 시 30분 동안 계정을 잠가줘.",
+        "Java로 정수 배열을 받아 중복을 제거하는 함수를 작성해 주세요. 입력 순서는 유지해 주세요.",
+        "로그인 기능 안내 메일을 작성해 주세요. 고객센터 문의처는 꼭 포함해 주세요."
+    })
+    void keepsScopedImplementationAndDocumentationRequestsEligible(String prompt) {
+        var quote = meteredAnalysis(prompt, 800);
+        assertFalse(types(quote).contains(FeedbackType.BROAD_REQUEST), quote.feedback().toString());
+        assertTrue(types(quote).contains(FeedbackType.CONTEXT_REORDERED), quote.structuredOptimizedPrompt());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"로그인 기능 만들어줘.", "정산 내역 조회 API 만들어줘."})
+    void acceptsBehaviorAddedAfterTheFirstReview(String feature) {
+        var result = meteredAnalysis(feature + "\n입출력: JSON 요청을 받아 처리 결과와 식별자를 반환해 주세요."
+            + "\n예외 처리: 필수 입력값이 빠지면 해당 항목과 오류 메시지를 반환해 주세요.", 800);
+        assertFalse(types(result).contains(FeedbackType.BROAD_REQUEST));
+        assertTrue(result.structuredOptimizedPrompt().contains("구현 코드"), result.structuredOptimizedPrompt());
+        assertTrue(result.structuredOptimizedPrompt().contains("식별자"));
+        assertTrue(result.structuredOptimizedPrompt().contains("- 예외 처리: 필수 입력값"));
+        assertFalse(result.structuredOptimizedPrompt().contains("형식: JSON"));
+        assertFalse(result.structuredOptimizedPrompt().contains("초안"));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"이거 왜 안 돼요?", "주문 조회 SQL 짜줘"})
     void offersEditableGuidesWithoutChargingForThem(String prompt) {
         var quote = meteredAnalysis(prompt, 50);

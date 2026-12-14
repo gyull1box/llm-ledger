@@ -1,5 +1,6 @@
 package com.example.llmledger.application.gateway;
 
+import com.example.llmledger.domain.preflight.Clarification;
 import com.example.llmledger.domain.preflight.FeedbackType;
 import com.example.llmledger.domain.preflight.PromptQuote.Estimate;
 import com.example.llmledger.domain.preflight.PromptQuote.Feedback;
@@ -49,20 +50,10 @@ public final class PromptOptimization {
             || item.type() == FeedbackType.MISSING_CONSTRAINTS).forEach(fallbackFeedback::add);
         var feedback = new ArrayList<>(context.feedback());
         feedback.addAll(formatted.feedback());
-        if (feedback.stream().anyMatch(item -> item.type() == FeedbackType.BROAD_REQUEST)) {
-            addGuideExamples(feedback);
-        }
         var result = new PromptRules.Result(formatted.prompt(), formatted.maxTokens(), formatted.quality(), feedback);
         return new Candidate(prepared.input().protectedText(), context.maxTokens(), context.protectedInputTokens(),
             prepared.cleanedText(), classified.inputTokens(), result, TOKENS.estimate(result.prompt()),
             classified.complexity(), fallbackFeedback);
-    }
-
-    private static void addGuideExamples(List<Feedback> feedback) {
-        feedback.add(new Feedback(FeedbackType.GUIDE_EXAMPLE, "범위: 첨부한 자료에서 결제 실패와 관련된 부분만 다뤄 주세요."));
-        feedback.add(new Feedback(FeedbackType.GUIDE_EXAMPLE, "조건: 확인되지 않은 내용은 추측하지 말고 별도로 표시해 주세요."));
-        feedback.add(new Feedback(FeedbackType.GUIDE_EXAMPLE, "대상: 프로젝트를 처음 접하는 팀원이 이해할 수 있게 작성해 주세요."));
-        feedback.add(new Feedback(FeedbackType.GUIDE_EXAMPLE, "요청: 핵심 내용과 다음 조치를 표로 정리해 주세요."));
     }
 
     public static PromptRules.Result legacyPreview(String original, int maxTokens) {
@@ -105,7 +96,7 @@ public final class PromptOptimization {
             var feedback = new ArrayList<>(fallbackFeedback);
             feedback.add(new Feedback(FeedbackType.COST_GUARD,
                 "구조화하면 예상 크레딧이 늘어나므로 적용하지 않았습니다. 범위, 조건, 대상과 원하는 결과를 구체화해 주세요."));
-            addGuideExamples(feedback);
+            feedback.addAll(Clarification.generalGuides());
             feedback.add(new Feedback(FeedbackType.ALREADY_OPTIMIZED, ALREADY_OPTIMIZED));
             int budget = Math.min(maxTokens, affordableOutput(cleanedInputTokens, inputRate, outputRate));
             if (budget < 1) {
