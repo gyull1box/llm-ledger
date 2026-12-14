@@ -30,6 +30,73 @@ class ComprehensivePreflightVerificationTest {
                 new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 75))))));
 
     @Test
+    void separatesAnIncidentFromTheRequestedExplanationAndExample() {
+        String input = "지금 우리가 쓰고 있는 레디스에서 캐시 스탬피드 현상이 발생해서 DB 부하가 너무 심하게 올라가고 있는데, 이걸 해결하기 위해서 퍼셉추얼이나 확률적 조기 만료(PER) 알고리즘을 적용하는 방법을 알기 쉽게 설명해 주고 자바 코드로도 예시를 하나만 보여줄 수 있을까요?";
+        verify(input, 800, quote -> {
+            assertContains(quote, "캐시 스탬피드", "DB 부하 급증", "퍼셉추얼", "확률적 조기 만료(PER)",
+                "알고리즘 적용 방법 설명", "쉬운", "Java 코드 예시 1개");
+            assertNoFragments(quote, "비교 및 추천", "우리가", "있는데", "이걸", "설명해", "있을까요", "올라가고");
+            String result = quote.structuredOptimizedPrompt();
+            assertEquals(1, result.split("PER", -1).length - 1, result);
+            assertFalse(result.lines().filter(line -> line.startsWith("- 문제 현상:")).anyMatch(line -> line.contains("방법")));
+            assertTrue(promptCost(quote) < baselineCost(quote));
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "주문이 몰리면 응답 시간이 늘어나고 있는데, 큐를 적용하는 방법을 쉽게 설명해 주세요.",
+        "주문이 몰리면 응답 시간이 늘어나고 있어요. 큐 적용 방법을 쉽게 설명해 줄 수 있을까요?",
+        "큐를 적용하는 방법을 쉽게 설명해줘. 주문이 몰리면 응답 시간이 늘어납니다."
+    })
+    void separatesSymptomsAndRequestsAcrossBoundaries(String input) {
+        verify(input, 800, quote -> {
+            assertContains(quote, "목적: 큐 적용 방법 설명", "문제 현상: 주문이 몰리면 응답 시간 증가", "쉬운");
+            assertNoFragments(quote, "비교 및 추천", "늘어", "설명해", "있을까", "고려 사항:");
+        });
+    }
+
+    @Test
+    void normalizesAudienceAndRequirementsBeforeDeduplication() {
+        verify("주간 재고 보고서를 작성해 주세요. 대상은 지점 관리자입니다. 반품 내역은 반드시 포함해야 합니다. "
+            + "반품 내역은 반드시 포함해 주세요. 물류팀에서 검토하고 있어요.", 800, quote -> {
+            assertContains(quote, "대상: 지점 관리자", "물류팀", "반품 내역", "주간 재고 보고서");
+            assertNoFragments(quote, "대상은", "입니다", "해야 합니다", "있어요", "주세요");
+            String result = quote.structuredOptimizedPrompt();
+            assertEquals(1, result.split("반품 내역", -1).length - 1, result);
+        });
+    }
+
+    @Test
+    void preservesIndependentRestrictionsAndNegativeInstructions() {
+        verify("물류센터에 반품이 쌓여서 출고가 늦어지고 있어요. 이번 주 안에 해결할 수 있는 방법을 알려주세요. "
+            + "추가 인력은 배정할 수 없어요. 기존 계약은 변경하면 안 됩니다.", 800, quote -> {
+            assertContains(quote, "출고 지연", "이번 주", "추가 인력은 배정 불가", "기존 계약은 변경 금지");
+            assertNoFragments(quote, "늦어지고", "있어요", "안 됩니다", "알려주세요");
+        });
+    }
+
+    @Test
+    void keepsTheContentButNotTheSentenceAcrossDifferentSlotLabels() {
+        for (String noun : List.of("비상구 위치", "납부 기한", "운영 시간")) {
+            String instruction = noun + " 항목은 반드시 넣어 주세요.";
+            verify("방문객 안내문을 작성해 주세요. " + instruction + " 사진은 빼주세요.", 800, quote -> {
+                assertContains(quote, noun, "반드시 포함", "사진은 제외");
+                assertNoFragments(quote, "넣어", "빼주", "주세요", "습니다");
+            });
+        }
+    }
+
+    @Test
+    void requestsClarificationInsteadOfQuotingUnparsedConversationInASlot() {
+        verify("분기 보고서를 작성해 주세요. 자료는 그때 봤던 걸로 하면 되잖아요.", 800, quote -> {
+            assertFeedback(quote, FeedbackType.BROAD_REQUEST, FeedbackType.GUIDE_EXAMPLE);
+            assertNoFragments(quote, "###", "고려 사항:");
+            assertEquals(baselineCost(quote), promptCost(quote));
+        });
+    }
+
+    @Test
     void separatesDecisionContextFromEvaluationCriteriaInEitherOrder() {
         String decision = "상품 이미지를 변환할 때 Cloud Run이랑 사내 작업 큐 방식 중에서 어떤 게 나을지 고민입니다.";
         String criteria = "처리 단가랑 운영 난이도를 기준으로 장단점을 비교해서 표로 정리해 주세요.";

@@ -11,12 +11,17 @@ record ComparisonQuestion(String use, String alternatives, String inlineCriteria
             + "(?:맞을|좋을|나을|적합할|유리할|알맞을|할)(?:지|까)"
             + "\\s*(?:고민(?:이에요|입니다|이네요|중입니다)?)?\\s*요?[.!?。！？]*$");
     private static final Pattern USE = Pattern.compile(
-        "^(.{1,90}?)(?:할\\s*때|하는\\s*경우|\\s+시|에서|에|용으로)\\s+");
+        "^(.{1,90})(?:할\\s*때|하는\\s*경우|\\s+시|에서|에|용으로)\\s+");
     private static final Pattern JOIN = Pattern.compile("(?:이랑|랑|와|과|\\s+vs\\.?)\\s+", Pattern.CASE_INSENSITIVE);
     private static final Pattern METHOD = Pattern.compile("\\s+방식$");
     private static final Pattern INLINE = Pattern.compile(
-        "의?\\s+장단점[을를]?\\s+(.{1,90}?)[을를]?\\s*(?:기준으로|관점에서)\\s*"
-            + "(?:(?:표|테이블|목록|리스트)로\\s*)?비교(?:해\\s*(?:줘요?|주세요))?[.!?。！？]*$");
+        "(?:의?\\s+장단점[을를]?\\s+(.{1,90}?)[을를]?\\s*(?:기준으로|관점에서)"
+            + "|\\s+중(?:에서|에)\\s+([^.!?]{1,90}?)[을를]?)\\s*"
+            + "(?:(?:표|테이블|목록|리스트)로\\s*)?비교(?:해서\\s*(?:표|테이블|목록|리스트)로\\s*(?:깔끔하게\\s*)?정리)?"
+            + "(?:해\\s*(?:줘요?|주세요))?[.!?。！？]*$");
+    private static final Pattern RECOMMENDATION = Pattern.compile(
+        "의?\\s+장단점[을를]?\\s*비교(?:해서|하고)\\s+(.{1,60}?)에\\s+어떤\\s*(?:걸|것을|방식을)\\s*"
+            + "(?:쓰는|사용하는|적용하는)\\s*게\\s*좋을지\\s*추천해\\s*(?:줘요?|주세요)[.!?]*$");
     private static final Pattern ACTIONS = Pattern.compile(
         "^(.{1,60}?)[을를]\\s+(.{1,40}?)지\\s+(.{1,40}?)지\\s+"
             + "(?:결정|선택|고민)(?:해야\\s*(?:합니다|해요)|입니다|중입니다)[.!?]*$");
@@ -33,12 +38,19 @@ record ComparisonQuestion(String use, String alternatives, String inlineCriteria
         }
         var question = CHOICE.matcher(sentence);
         String criteria = "";
+        String target = "";
         if (!question.find()) {
             question = INLINE.matcher(sentence);
-            if (!question.find()) {
-                return Optional.empty();
+            if (question.find()) {
+                String fields = question.group(1) == null ? question.group(2) : question.group(1);
+                // A follow-up choice question has its own use case and criteria, not one flat list.
+                if (fields.matches(".*(?:어떤|어느|좋을지|나을지|장단점).*")) return Optional.empty();
+                criteria = SEPARATOR.matcher(fields.strip()).replaceAll(", ");
+            } else {
+                question = RECOMMENDATION.matcher(sentence);
+                if (!question.find()) return Optional.empty();
+                target = question.group(1);
             }
-            criteria = SEPARATOR.matcher(question.group(1).strip()).replaceAll(", ");
         }
         String names = sentence.substring(0, question.start()).strip();
         var use = USE.matcher(names);
@@ -46,6 +58,9 @@ record ComparisonQuestion(String use, String alternatives, String inlineCriteria
         if (use.find()) {
             topic = use.group(1).strip().replaceFirst("[을를]\\s+([가-힣]{2,8})$", " $1");
             names = names.substring(use.end());
+        }
+        if (!target.isBlank()) {
+            topic = target + (topic.isBlank() ? "" : "의 " + topic);
         }
         String[] pair = JOIN.split(names, -1);
         if (pair.length != 2 || pair[0].isBlank() || pair[1].isBlank()) {

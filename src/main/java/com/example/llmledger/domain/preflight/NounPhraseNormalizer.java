@@ -2,7 +2,7 @@ package com.example.llmledger.domain.preflight;
 
 import java.util.regex.Pattern;
 
-/** Apply only to natural-language requirements, before generic request endings are stripped. */
+/** Normalize natural language only. Code, quoted literals and diagnostic evidence bypass these rules. */
 final class NounPhraseNormalizer {
     private static final Pattern END = Pattern.compile("[.,!?。！？]+$");
     private static final Pattern INSTRUCTION = Pattern.compile(
@@ -14,7 +14,6 @@ final class NounPhraseNormalizer {
     private static final Pattern WRITE = Pattern.compile("(?:써|작성해)\\s*(?:주세요|줘요?)$");
     private static final Pattern POLITE = Pattern.compile(
         "(?:알려\\s*주세요|부탁(?:드려요|드립니다)|해\\s*(?:주세요|줘요?))$");
-    private static final Pattern STATEMENT = Pattern.compile("(?<!필수)(?:입니다|됩니다)$");
     private static final Pattern EVENT_RISK = Pattern.compile(
         "(?<event>.+?)(?:하는데|할\\s*예정인데|할\\s*때|하는\\s*날|예정인데)\\s+"
             + "(?<risk>장애|오류|에러|지연|충돌|누락|중단|실패)(?:가|이)?\\s*"
@@ -28,8 +27,29 @@ final class NounPhraseNormalizer {
         "(예정|필요|발생|실패|증가|감소|지연|중단|불가능|가능)(?:해요|합니다|이에요|이라서요|해서요|돼요|됩니다)$");
     private static final Pattern DURATION = Pattern.compile(
         "[을를]\\s+(\\d+\\s*(?:일|주|개월|년|시간)(?:간|\\s*동안)?)\\s+([가-힣]{2,8})해야\\s*(?:합니다|해요)$");
+    private static final Pattern CHANGE = Pattern.compile(
+        "(?:[이가]\\s+|\\s+)(?<degree>(?:너무\\s+)?(?:심하게|크게|급격히|많이)\\s+)?"
+            + "(?<verb>올라가|늘어나|증가하|줄어들|떨어지|감소하|느려지|늦어지|끊기|멈추|밀리)"
+            + "(?:고\\s*있(?:는데|어요|습니다|네요)|는데|네요|요|죠|고)$");
+    private static final Pattern DUTY = Pattern.compile("([가-힣]{2,10})해야\\s*(?:합니다|해요|돼요|하는데|됩니다)$");
+    private static final Pattern IMPERATIVE = Pattern.compile(
+        "(넣어|적어|담아|빼|지워|보여|보내|바꿔|바꾸어|고쳐|살펴봐|봐|찾아|줄여|늘려)\\s*(?:줘요?|주세요|주시겠어요|주실래요)$");
+    private static final Pattern FORBIDDEN = Pattern.compile(
+        "(바꾸|[가-힣]{2,8}하)(?:면\\s*안\\s*(?:돼요|됩니다)|지\\s*마세요)$");
+    private static final Pattern PREDICATE = Pattern.compile(
+        "(?<=\\p{IsHangul})(?:하|되)(?:고\\s*있(?:어요|습니다|는데|네요)|는데|네요|죠|였어요|었습니다)$"
+            + "|(?<=\\p{IsHangul})(?:합니다|했습니다|됐습니다|됐어요|해요|돼요|이에요|예요|이네요|입니다|됩니다|하였습니다|되었습니다)$");
+    private static final Pattern UNRESOLVED = Pattern.compile(
+        "(?:주세요|주실래요|줘요?|할까요|을까요|나요|는데요?|거든요|네요|잖아요|"
+            + "습니다|합니다|됩니다|입니다|드립니다|이에요|예요|어요|아요|해요|돼요|하시죠|해줄래|한다|된다)"
+            + "(?=[.!?。！？]*$)|(?:해\\s*주세요|줄\\s*수\\s*있을까|해\\s*줘요?)(?=\\s|[.!?。！？])");
+    private static final Pattern PAST = Pattern.compile("([가-힣])(?:습니다|어요)$");
 
     private NounPhraseNormalizer() {}
+
+    static boolean unresolved(String bullet) {
+        return !bullet.startsWith("진단 로그: ") && UNRESOLVED.matcher(bullet).find();
+    }
 
     static String normalize(String clause) {
         String text = END.matcher(clause.strip()).replaceFirst("");
@@ -76,23 +96,84 @@ final class NounPhraseNormalizer {
                 return noun.matches(".*(?:포함|반영|추가|제외|검토)") ? noun : noun + " 반영";
             }
         }
-        return STATEMENT.matcher(text).replaceFirst("").strip();
+        return text;
     }
 
     static String sharedReview(String topic) {
         return SHARED_REVIEW.matcher(topic).replaceFirst("팀과 $1 공동 검토용 ");
     }
 
-    static String consideration(String sentence, String topic) {
+    static String finish(String topic) {
         String nominal = DURATION.matcher(topic).replaceFirst(" $1 $2 필수");
+        var command = IMPERATIVE.matcher(nominal);
+        if (command.find()) {
+            String action = switch (command.group(1)) {
+                case "넣어", "담아" -> "포함";
+                case "적어" -> "기재";
+                case "빼" -> "제외";
+                case "지워" -> "삭제";
+                case "보여" -> "제시";
+                case "보내" -> "발송";
+                case "바꿔", "바꾸어" -> "변경";
+                case "고쳐" -> "수정";
+                case "찾아" -> "검색";
+                case "줄여" -> "축소";
+                case "늘려" -> "확대";
+                default -> "검토";
+            };
+            return (object(nominal.substring(0, command.start())) + " " + action).strip();
+        }
+        var forbidden = FORBIDDEN.matcher(nominal);
+        if (forbidden.find()) {
+            String action = forbidden.group(1).equals("바꾸") ? "변경" : forbidden.group(1).replaceFirst("하$", "");
+            return (object(nominal.substring(0, forbidden.start())) + " " + action + " 금지").strip();
+        }
         nominal = NOMINAL_ENDING.matcher(nominal).replaceFirst("$1")
+            .replaceAll("[을를]\\s+([가-힣]{2,8})하기\\s*전에?\\s+", " $1 전 ")
+            .replaceFirst("[을를]\\s+([가-힣]{2,8}해야\\s*\\S+)$", " $1")
+            .replaceFirst("([가-힣]{2,8})할\\s*수\\s*없(?:어요|습니다)$", "$1 불가")
+            .replaceFirst("([가-힣]{2,8})할\\s*수\\s*있(?:어요|습니다)$", "$1 가능")
+            .replaceFirst("[을를]\\s*어떻게\\s*바꿔야\\s*할지$", " 변경 방법")
+            .replaceFirst("(\\S+)\\s+됐어요$", "$1 완료")
+            .replaceFirst("([가-힣]+)인데$", "$1")
+            .replaceFirst("(?<=줄|개|자|문장|항목)로$", " 제한")
+            .replaceFirst("([가-힣]+)하려고\\s*하는데$", "$1 예정")
+            .replaceFirst("(\\S+)려고\\s*하는데$", "$1려는 계획")
             .replaceFirst("[을를]\\s+([가-힣]{2,8})하고\\s*있(?:습니다|어요)$", " $1")
             .replaceFirst("([가-힣]+)할\\s*예정(?:이에요|입니다)?$", "$1 예정")
-            .replaceFirst("([가-힣]+)해야\\s*(?:해요|돼요)$", "$1 필요")
             .replaceFirst("(장애|오류|에러)(?:가|이)?\\s*(?:나요|났어요|생겼어요)$", "$1 발생")
-            .replaceFirst("(문제|이슈)(?:가|이)?\\s*있(?:어요|어|습니다)$", "$1 발생");
-        // Keep unparsed statements intact, including punctuation significant to the source.
-        return nominal.equals(END.matcher(sentence).replaceFirst("")) ? sentence : nominal;
+            .replaceFirst("(장애|오류|에러|NPE)[이가]?\\s*나는데$", "$1 발생")
+            .replaceFirst("([가-힣]+)지\\s*않(?:아요|습니다)$", "$1지 않음")
+            .replaceFirst("(문제|이슈)(?:가|이)?\\s*있(?:어요|어|습니다)$", "$1 발생")
+            .replaceFirst("^(?:현재\\s+)?(?:우리가|저희가|저희\\s*팀에서)\\s*(?:쓰|사용하)고\\s*있는\\s+", "")
+            .replaceFirst("자꾸\\s+(?=\\S+는데$)", "반복적으로 ")
+            .replaceFirst("(?:\\s+현상)?[이가]\\s*발생(?:해서|하여|해)\\s+", " 발생으로 ")
+            .replaceFirst("[이가]\\s*(?:늘어납니다|올라갑니다|늘어났어요|늘어났습니다|올라갔어요|올라갔습니다)$", " 증가")
+            .replaceFirst("[이가]\\s*(?:줄어듭니다|감소했습니다|줄었어요|줄었습니다)$", " 감소")
+            .replaceFirst("[이가]\\s*(?:끊깁니다|끊겼어요|끊겼습니다)$", " 끊김")
+            .replaceFirst("[이가]\\s*(?:느려졌어요|느려졌습니다|밀립니다)$", " 지연")
+            .replaceFirst("됐다고\\s*문의하셨(?:습니다|어요)$", " 관련 문의 접수")
+            .replaceFirst("하셨(?:습니다|어요)$", "")
+            .replaceFirst("해\\s*(?:주고|주실래요|줄\\s*수\\s*있나요)$", "");
+        var change = CHANGE.matcher(nominal);
+        if (change.find()) {
+            String effect = switch (change.group("verb")) {
+                case "올라가", "늘어나", "증가하" -> change.group("degree") == null ? "증가" : "급증";
+                case "줄어들", "떨어지", "감소하" -> change.group("degree") == null ? "감소" : "급감";
+                case "끊기" -> "끊김";
+                case "멈추" -> "정지";
+                default -> "지연";
+            };
+            return nominal.substring(0, change.start()) + " " + effect;
+        }
+        nominal = DUTY.matcher(nominal).replaceFirst(nominal.contains("반드시") || nominal.contains("꼭") ? "$1" : "$1 필수");
+        nominal = PREDICATE.matcher(nominal).replaceFirst("")
+            .replaceFirst("(있|없)(?:어요|습니다|는데)$", "$1음")
+            .replaceFirst("(?:입니다|이에요|예요)$", "").strip();
+        // A past tense syllable ends in ㅆ (index 20 among the 28 Hangul finals).
+        var past = PAST.matcher(nominal);
+        return past.find() && (past.group(1).charAt(0) - '가') % 28 == 20
+            ? past.replaceFirst("$1음") : nominal;
     }
 
     private static String object(String subject) {

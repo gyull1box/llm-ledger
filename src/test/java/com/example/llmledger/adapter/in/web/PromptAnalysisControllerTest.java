@@ -46,8 +46,10 @@ class PromptAnalysisControllerTest {
         });
 
         assertEquals(prompt, quote.originalPrompt());
-        assertTrue(quote.structuredOptimizedPrompt().contains(background));
-        assertEquals(1, quote.structuredOptimizedPrompt().split(java.util.regex.Pattern.quote(background), -1).length - 1);
+        String requirement = "신규 정산 모듈 배포 전 배치 실행 시간, 작업 의존성과 데이터 불일치 가능성 점검 필수";
+        assertFalse(quote.structuredOptimizedPrompt().contains(background));
+        assertEquals(1, quote.structuredOptimizedPrompt().split(java.util.regex.Pattern.quote(requirement), -1).length - 1);
+        assertEquals(1, quote.structuredOptimizedPrompt().split("데이터 불일치", -1).length - 1);
         assertFalse(quote.structuredOptimizedPrompt().contains("안녕하세요"));
         assertTrue(quote.estimate().savedInputTokens() > 0);
         assertTrue(quote.quality().after() > quote.quality().before());

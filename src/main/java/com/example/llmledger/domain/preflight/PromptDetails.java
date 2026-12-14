@@ -33,13 +33,16 @@ final class PromptDetails {
         "(?<context>.+?)[을를]\\s*(?:보장|확보|유지)하기\\s*위한\\s+(?<design>.+?)\\s+아키텍처를?\\s*설계"
             + "\\s*(?:와|및|하고)\\s*(?<deliverable>.+?)[을를]?");
     private static final Pattern AUTHORING_ENDING = Pattern.compile("(?:\\s+(?:상세히|자세히|상세하게))?\\s*작성$");
-    private static final Pattern REQUIRED_ENDING = Pattern.compile("\\s*(?:하는\\s*것이\\s*)?필수(?:예요|입니다)$");
+    private static final Pattern REQUIRED_ENDING = Pattern.compile("\\s*하는\\s*것이\\s*필수(?:예요|입니다)$");
     private static final Pattern INCLUDE_ENDING = Pattern.compile("\\s*꼭\\s*넣어야\\s*해(?:요)?$");
     private static final String ARCHITECTURE_PURPOSE = "아키텍처 설계 및 구현 코드 작성";
     static final String ARCHITECTURE_FORMAT = "구성: 아키텍처 설계 근거 → 컴포넌트와 처리 흐름 → 구현 코드";
     private static final Pattern REQUIRED =
-        Pattern.compile("꼭\\s*넣어야|필수|반드시|영업일|제외|금지|유지|해야\\s*해");
-    private static final Pattern CONDITION = Pattern.compile("하면|할\\s*때|으면|기면|되면|해서|돼서|되어|인데|경우|시점");
+        Pattern.compile("꼭\\s*넣어야|필수|반드시|영업일|제외|금지|유지|해야\\s*(?:해|합|돼|됩)");
+    private static final Pattern CONDITION = Pattern.compile("하면|할\\s*때|으면|기면|되면|해서|돼서|되어|인데|경우|시점|[가-힣]리면");
+    private static final Pattern SYMPTOM = Pattern.compile("실패|오류|지연|장애|누락|중단|발생|끊김|에러|급증|증가|급감|감소|초과|과부하|정지|중복");
+    private static final Pattern DEBUG_REQUEST = Pattern.compile(
+        "^원인(?:과|이랑|\\s*및)\\s*(?:개선|해결|수정|조치)\\s*(?:방안|방법|코드)[을를]?$");
     private static final Pattern CONNECTOR = Pattern.compile("^(?:(?:지금|근데|아\\s*그리고|방금)[,，]?\\s+)+");
     private static final Pattern REQUEST_ENDING = Pattern.compile(
         "\\s*(?:좀\\s*)?(?:(?:알려|만들어)\\s*(?:줘(?:요)?|주세요)|써\\s*주세요|추천해\\s*(?:줘(?:요)?|주세요)"
@@ -61,7 +64,6 @@ final class PromptDetails {
             + "(?<fields>[가-힣A-Za-z0-9 ,，]{1,100}?)\\s*(?:등등?|[을를]\\s*(?:요청|안내|표시))");
     private static final Pattern DEFER_OPTIMIZATION = Pattern.compile("최적화\\s*(?:하지\\s*(?:않|말)|보류|금지|생략)");
     private static final Pattern AUXILIARY_REQUEST = Pattern.compile("(?:포함|반영|추가|제외)$");
-    private static final Pattern INCIDENT_ENDING = Pattern.compile("(실패|발생|증가|감소)(?:해요|합니다|돼요|됩니다)$");
     private static final Pattern STATUS_ERROR = Pattern.compile("(?<!\\d)(?:HTTP\\s*)?[45]\\d{2}\\s*(?:오류|에러)");
     private static final Pattern DEBUG_STEPS = Pattern.compile(
         "^원인(?:과|이랑|\\s*및)\\s*((?:확인|점검|진단|해결|조치|재현)\\s*(?:순서|절차|방법))[을를]?$");
@@ -171,7 +173,7 @@ final class PromptDetails {
         if (architecture != null) {
             constraints.add("필수 포함 내용: " + architecture.requirement());
             if (architecture.source().matches(".*(?:상세히|자세히|상세하게).*")) {
-                constraints.add("설명 수준: 상세히");
+                constraints.add("설명 수준: 상세히 기술");
             }
             represented.add(architecture.source());
         }
@@ -188,6 +190,21 @@ final class PromptDetails {
                 continue;
             }
             String content = cleanClause(sentence);
+            if (DEBUG_REQUEST.matcher(content).matches()) {
+                incidentPurpose = content.replaceFirst("[을를]$", "") + " 제시";
+                represented.add(sentence);
+                continue;
+            }
+            var explanation = RequestClauses.explanation(sentence);
+            if (explanation.isPresent() && !architectureRequest && decision == null && !refundGuide) {
+                if (incidentPurpose == null) {
+                    incidentPurpose = explanation.get().purpose();
+                } else {
+                    conditions.add("필수 포함 내용: " + explanation.get().purpose());
+                }
+                represented.add(sentence);
+                continue;
+            }
             var steps = DEBUG_STEPS.matcher(content);
             if (!failure.isEmpty() && steps.matches()) {
                 incidentPurpose = failure + " " + intentTitle;
@@ -228,7 +245,7 @@ final class PromptDetails {
                 String subject = repeated.group("event") + " 직후 " + repeated.group("service") + " " + repeated.group("error");
                 incidentPurpose = subject + " " + intentTitle;
                 conditions.add("문제 현상: " + subject + " 반복 발생");
-                conditions.add("영향: " + repeated.group("impact"));
+                conditions.add("영향: " + requirement(repeated.group("impact")));
                 represented.add(sentence);
                 continue;
             }
@@ -272,12 +289,13 @@ final class PromptDetails {
                 }
                 continue;
             }
-            if (REQUIRED.matcher(content).find()) {
-                conditions.add("필수 조건: " + requirement(sentence));
+            String topic = requirement(sentence);
+            if (REQUIRED.matcher(content).find() || topic.endsWith(" 금지") || topic.endsWith(" 불가")) {
+                conditions.add("필수 조건: " + topic);
                 represented.add(sentence);
-            } else if (CONDITION.matcher(content).find() && (!intentTitle.equals("비교 및 추천")
-                    || content.matches(".*(?:실패|오류|지연|장애|누락|중단|발생|끊김|에러).*"))) {
-                conditions.add("문제 현상: " + INCIDENT_ENDING.matcher(requirement(sentence)).replaceFirst("$1"));
+            } else if (SYMPTOM.matcher(topic).find() && (CONDITION.matcher(content).find()
+                    || topic.matches(".*(?:급증|증가|급감|감소|발생|끊김|실패|지연|중단|초과|정지|중복)$"))) {
+                conditions.add("문제 현상: " + topic);
                 represented.add(sentence);
             }
         }
@@ -342,7 +360,7 @@ final class PromptDetails {
         var source = sentences.stream().filter(PromptDetails::requestsArchitecture)
             .filter(sentence -> REQUEST_ENDING.matcher(sentence).find()).findFirst()
             .orElseGet(() -> sentences.stream().filter(PromptDetails::requestsArchitecture).findFirst().orElse(sentences.getFirst()));
-        String subject = cleanClause(source);
+        String subject = NounPhraseNormalizer.finish(cleanClause(source));
         var authoring = AUTHORING_ENDING.matcher(subject);
         String topic = authoring.find() ? subject.substring(0, authoring.start()).strip() : subject;
         var design = DESIGN_WITH_DELIVERABLE.matcher(topic);
@@ -368,16 +386,16 @@ final class PromptDetails {
         String content = stripOutputDirective(sentence);
         content = cleanEnding(NounPhraseNormalizer.normalize(content));
         content = REQUIRED_ENDING.matcher(content).replaceFirst("");
-        return INCLUDE_ENDING.matcher(content).replaceFirst(" 포함").strip();
+        return NounPhraseNormalizer.finish(INCLUDE_ENDING.matcher(content).replaceFirst(" 포함").strip());
     }
 
     private static String compactPurpose(List<String> goals, List<String> sentences, String intentTitle) {
         return Stream.concat(goals.stream(), sentences.stream())
             .filter(sentence -> !REQUIRED.matcher(sentence).find() && REQUEST_ENDING.matcher(sentence).find())
             .map(sentence -> {
-                String[] clauses = CLAUSES.split(cleanClause(sentence));
+                String[] clauses = CLAUSES.split(NounPhraseNormalizer.finish(cleanClause(sentence)));
                 String topic = clauses[clauses.length - 1].strip();
-                return PURPOSE_TAIL.matcher(topic).replaceFirst("").strip();
+                return PURPOSE_TAIL.matcher(topic).replaceFirst("").strip().replaceFirst("[을를]$", "");
             })
             .filter(topic -> !topic.isBlank() && topic.length() <= 65 && !AUXILIARY_REQUEST.matcher(topic).find())
             .findFirst()
@@ -386,7 +404,7 @@ final class PromptDetails {
                 .map(PromptDetails::cleanClause)
                 .filter(topic -> !topic.isBlank() && topic.length() <= 40)
                 .findFirst())
-            .map(topic -> topic.endsWith(intentTitle) ? topic : topic + " " + intentTitle)
+            .map(topic -> topic.endsWith(intentTitle) || topic.endsWith(" 방법") ? topic : topic + " " + intentTitle)
             .orElse(intentTitle);
     }
 

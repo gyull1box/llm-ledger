@@ -51,20 +51,19 @@ final class RedisConnectionReview {
         var result = new ArrayList<String>();
         String question = lines.getFirst();
         String environment = question.contains("개발 환경") ? "개발" : question.contains("테스트 환경") ? "테스트" : "운영";
-        String problem = environment + " 환경에서 Redis 커넥션이 간헐적으로 끊기는 현상을 해결하려고 해.";
+        result.add(environment + " 환경의 Redis 커넥션 간헐적 끊김 해결");
         if (!masked.isEmpty()) {
             String kind = masked.stream().anyMatch(token -> token.startsWith("<PASSWORD_"))
                 ? "접속 정보와 비밀번호" : "민감정보";
-            problem += " " + kind + "는 마스킹 처리했어 (" + String.join(", ", masked) + ").";
+            result.add("* **마스킹:** " + kind + " (" + String.join(", ", masked) + ")");
         }
-        result.add(problem);
         result.add("* **설정 요약:** " + summary);
         var missing = POOL.stream().filter(key -> !settings.containsKey(key))
             .map(key -> setting(key, key.equals("min-idle") ? "0" : "8")).toList();
         if (!missing.isEmpty()) {
             result.add("* **미입력 풀 설정 예시:** " + String.join(", ", missing) + " (실제 설정 확인 필요)");
         }
-        result.add("* **요청:** 위 설정에서 커넥션 누수나 타임아웃 끊김을 유발할 수 있는 항목을 지적하고, 안정적인 운영 권장 설정값으로 수정해 줘.");
+        result.add("* **요청:** 커넥션 누수나 타임아웃을 유발할 수 있는 항목 점검 및 안정적인 운영 권장 설정값 제시");
         return Optional.of(String.join("\n", result));
     }
 

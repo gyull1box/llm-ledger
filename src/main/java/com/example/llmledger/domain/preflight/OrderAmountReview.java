@@ -57,10 +57,10 @@ final class OrderAmountReview {
             amounts.set("discount", order.get("discount"));
             amounts.set("totalAmount", order.get("totalAmount"));
             return Optional.of("""
-                아래 주문 정산 JSON 데이터에서 금액 계산 정합성 오류를 검증해 줘.
+                주문 정산 JSON 데이터의 금액 계산 정합성 검증
                 * **검증 규칙:** `totalAmount`는 `(각 item의 price * qty 합계) - discount`와 일치해야 함
                 * **입력 데이터:** `%s`
-                * **출력:** 불일치하는 항목과 차액만 1줄로 요약하고, 원인 추론 2가지를 제시해 줘.
+                * **출력:** 불일치 항목과 차액만 1줄 요약 및 추정 원인 2가지 제시
                 """.formatted(JSON.writeValueAsString(amounts)).strip());
         } catch (JacksonException invalid) {
             return Optional.empty();

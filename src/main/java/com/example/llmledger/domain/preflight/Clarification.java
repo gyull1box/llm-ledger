@@ -32,9 +32,16 @@ final class Clarification {
     }
 
     static PromptRules.Result request(PromptRules.Prepared prepared, int maxTokens) {
+        return request(prepared, maxTokens, "요청을 구체화할 정보가 부족해 최적화를 보류했습니다. 원문과 출력 상한을 유지합니다.");
+    }
+
+    static PromptRules.Result unparsed(PromptRules.Prepared prepared, int maxTokens) {
+        return request(prepared, maxTokens, "상황과 요청을 구분하기 어려워 최적화를 보류했습니다. 현상, 조건, 원하는 결과를 한 줄씩 나눠 주세요.");
+    }
+
+    private static PromptRules.Result request(PromptRules.Prepared prepared, int maxTokens, String reason) {
         var feedback = new ArrayList<Feedback>();
-        feedback.add(new Feedback(FeedbackType.BROAD_REQUEST,
-            "요청을 구체화할 정보가 부족해 최적화를 보류했습니다. 원문과 출력 상한을 유지합니다."));
+        feedback.add(new Feedback(FeedbackType.BROAD_REQUEST, reason));
         boolean document = NEEDS_SOURCE.matcher(prepared.prose()).find();
         feedback.add(new Feedback(FeedbackType.MISSING_CONSTRAINTS, document
             ? "원문이나 주제를 추가하고 범위, 조건, 대상 독자와 원하는 결과를 알려 주세요."
