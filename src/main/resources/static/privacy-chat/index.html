@@ -34,6 +34,7 @@
         <div class="actions submit-actions">
           <button id="send" type="submit">요청 검토</button>
           <button id="load-example" class="secondary" type="button">예시 불러오기</button>
+          <button id="load-cost-example" class="secondary" type="button">비용 비교 예시</button>
         </div>
       </form>
 
@@ -44,6 +45,16 @@
           <h3 id="preview-title">최적화된 프롬프트</h3>
           <p id="approval-expiry" hidden>승인 만료 시각 <time id="approval-expiry-time"></time></p>
           <p id="estimated-hold" hidden></p>
+          <div id="cost-comparison" hidden>
+            <h3>옵션별 예상 비용</h3>
+            <p class="comparison-note">카탈로그 예시 단가 기준입니다. 승인 후 실행에는 위의 데모 홀딩 크레딧이 적용됩니다.</p>
+            <div class="comparison-table-wrap">
+              <table aria-label="원본과 최적화 옵션의 예상 비용">
+                <thead><tr><th scope="col">실행 옵션</th><th scope="col">입력</th><th scope="col">출력 상한</th><th scope="col">합계</th></tr></thead>
+                <tbody id="cost-options"></tbody>
+              </table>
+            </div>
+          </div>
           <pre id="preview" tabindex="0"></pre>
           <ul id="suggestions" hidden></ul>
           <details id="privacy-items" hidden>

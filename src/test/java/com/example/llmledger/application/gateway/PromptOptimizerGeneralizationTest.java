@@ -1,9 +1,13 @@
 package com.example.llmledger.application.gateway;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.example.llmledger.domain.preflight.PromptRules;
+import com.example.llmledger.domain.pricing.LlmProvider;
+import com.example.llmledger.domain.pricing.ModelTariff;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PromptOptimizerGeneralizationTest {
@@ -51,6 +55,32 @@ class PromptOptimizerGeneralizationTest {
             assertTrue(result.contains(part), result);
         }
         assertFalse(result.contains("싶다"), result);
+    }
+
+    @Test
+    void lowersCostThroughOutputLimitsEvenWhenStructuredHeadersIncreaseInputTokens() {
+        String prompt = "온보딩 회의의 공유 사항을 요약해줘. QA 일정과 담당자 인수인계를 포함해줘. "
+            + "불필요한 서론은 제외해줘. 결과는 3개 항목 이내로 정리해줘.";
+        var optimized = optimizer.analyze(prompt, 800);
+        var planner = new ModelQuotePlanner(new ModelPricingRegistry(new ModelPricingProperties("test-v1", List.of(
+            new ModelTariff("claude-3-7-sonnet", LlmProvider.ANTHROPIC, 3000, 15000, 300),
+            new ModelTariff("claude-3-5-haiku", LlmProvider.ANTHROPIC, 800, 4000, 80)))));
+        var comparison = planner.previewComparison("claude-3-7-sonnet", prompt, 800, optimized);
+        var baseline = comparison.baselineOriginal();
+        var lowerModel = comparison.options().getFirst();
+        var sameModel = comparison.options().getLast();
+
+        assertTrue(optimized.prompt().contains("불필요한 서론"));
+        assertEquals(256, optimized.maxTokens());
+        assertTrue(sameModel.estimate().inputTokens() > baseline.inputTokens());
+        assertTrue(sameModel.estimate().inputEstimatedCredits() > baseline.inputEstimatedCredits());
+        assertTrue(sameModel.estimate().outputEstimatedCredits() < baseline.outputEstimatedCredits());
+        assertTrue(sameModel.estimate().totalEstimatedCredits() < baseline.totalEstimatedCredits());
+        assertTrue(lowerModel.estimate().totalEstimatedCredits() < sameModel.estimate().totalEstimatedCredits());
+        for (var option : comparison.options()) {
+            assertEquals(baseline.totalEstimatedCredits() - option.estimate().totalEstimatedCredits(), option.savedCredits());
+            assertTrue(Double.parseDouble(option.savingRate().replace("%", "")) > 0.0);
+        }
     }
 
     private String optimize(String original) {

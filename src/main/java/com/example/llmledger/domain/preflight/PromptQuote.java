@@ -10,11 +10,12 @@ public record PromptQuote(UUID quoteId, String originalPrompt, String structured
                           String requestedModel, String pricingVersion, TaskComplexity complexity,
                           RoutingOption.Id recommendedOptionId, List<RoutingOption> recommendations,
                           String maskedPromptPreview,
-                          @JsonInclude(JsonInclude.Include.NON_NULL) String originalPromptFingerprint) {
+                          @JsonInclude(JsonInclude.Include.NON_NULL) String originalPromptFingerprint,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) CostComparison costComparison) {
     public PromptQuote(UUID quoteId, String originalPrompt, String structuredOptimizedPrompt, int originalMaxTokens,
                        int optimizedMaxTokens, Quality quality, Estimate estimate, List<Feedback> feedback) {
         this(quoteId, originalPrompt, structuredOptimizedPrompt, originalMaxTokens, optimizedMaxTokens,
-            quality, estimate, feedback, null, null, null, null, List.of(), null, null);
+            quality, estimate, feedback, null, null, null, null, List.of(), null, null, null);
     }
     public PromptQuote {
         feedback = List.copyOf(feedback);
@@ -24,7 +25,7 @@ public record PromptQuote(UUID quoteId, String originalPrompt, String structured
     public PromptQuote withoutFingerprint() {
         return originalPromptFingerprint == null ? this : new PromptQuote(quoteId, originalPrompt, structuredOptimizedPrompt,
             originalMaxTokens, optimizedMaxTokens, quality, estimate, feedback, requestedModel, pricingVersion,
-            complexity, recommendedOptionId, recommendations, maskedPromptPreview, null);
+            complexity, recommendedOptionId, recommendations, maskedPromptPreview, null, costComparison);
     }
 
     public record Quality(int before, int after) {}

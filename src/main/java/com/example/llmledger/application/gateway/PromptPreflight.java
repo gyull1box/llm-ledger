@@ -49,7 +49,8 @@ public final class PromptPreflight {
             }
             var enhanced = rules.analyze(masked, maxTokens);
             int originalInput = tokenizer.estimate(masked);
-            var result = model != null && !model.equals("gateway") && tokenizer.estimate(enhanced.prompt()) >= originalInput
+            var result = model != null && !model.equals("gateway") && enhanced.maxTokens() == maxTokens
+                    && tokenizer.estimate(enhanced.prompt()) >= originalInput
                 ? preferSaving(masked, maxTokens, originalInput, enhanced) : enhanced;
             int optimizedInput = tokenizer.estimate(result.prompt());
             int originalTotal = originalInput + maxTokens;
@@ -71,7 +72,7 @@ public final class PromptPreflight {
                     var quote = new PromptQuote(UUID.randomUUID(), masked, result.prompt(), maxTokens,
                         result.maxTokens(), result.quality(), estimate, feedback, null, null, null, null,
                         java.util.List.of(), sensitive ? masked : null,
-                        sensitive ? PiiGuardService.fingerprint(prompt) : null);
+                        sensitive ? PiiGuardService.fingerprint(prompt) : null, null);
                     var resultQuote = model == null || model.equals("gateway") ? quote : planner.addOptions(quote, model);
                     return quotes.save(userId, resultQuote).thenReturn(resultQuote);
                 });

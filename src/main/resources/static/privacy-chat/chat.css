@@ -58,3 +58,15 @@ summary { cursor: pointer; font-weight: 650; }
 .integration ol { padding-inline-start: 1.35rem; }
 .integration li { overflow-wrap: anywhere; }
 .integration a { color: #593783; }
+
+#cost-comparison { margin: 1rem 0; }
+#cost-comparison h3 { margin-bottom: .25rem; }
+.comparison-note, .cost-breakdown td { color: #5c5366; font-size: .85rem; }
+.comparison-table-wrap { overflow-x: auto; }
+.comparison-table-wrap table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.comparison-table-wrap th, .comparison-table-wrap td { padding: .55rem .4rem; vertical-align: top; text-align: left; }
+.comparison-table-wrap thead { background: #ebe5f5; }
+.comparison-table-wrap td { font-variant-numeric: tabular-nums; }
+.comparison-table-wrap small { display: block; margin: .2rem 0 0; }
+.comparison-table-wrap .cost-breakdown td { padding-top: 0; border-bottom: 1px solid #dad3e4; }
+.comparison-table-wrap .cost-savings { color: #3d2861; font-weight: 650; }

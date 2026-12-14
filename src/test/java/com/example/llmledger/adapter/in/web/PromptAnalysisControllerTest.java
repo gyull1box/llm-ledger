@@ -7,10 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.example.llmledger.application.gateway.PromptPreflight;
+import com.example.llmledger.application.gateway.ModelPricingProperties;
+import com.example.llmledger.application.gateway.ModelPricingRegistry;
+import com.example.llmledger.application.gateway.ModelQuotePlanner;
 import com.example.llmledger.application.port.PromptHistory;
 import com.example.llmledger.domain.preflight.FeedbackType;
 import com.example.llmledger.domain.preflight.PromptQuote;
+import com.example.llmledger.domain.pricing.LlmProvider;
+import com.example.llmledger.domain.pricing.ModelTariff;
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -78,6 +85,61 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
+    void returnsBaselineAndBothOptimizationCostsInTheAnalysisResponse() {
+        String prompt = "신규 고객 온보딩 회의 결과를 요약해줘. 다음 주 QA 일정과 담당자 인수인계 내용을 포함해줘. "
+            + "요약은 3개 항목 이내로 정리해줘.";
+        var response = client((user, input) -> Mono.empty())
+            .post().uri("/v1/chat/analyze").header("X-User-Id", USER.toString())
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(Map.of("prompt", prompt, "model", "gpt-4o", "max_tokens", 800))
+            .exchange().expectStatus().isOk().expectBody(PromptQuote.class).returnResult().getResponseBody();
+        var quote = stored.get();
+        assertNotNull(response);
+        assertEquals(quote, response);
+        int originalInput = quote.estimate().originalInputTokens();
+        int optimizedInput = quote.estimate().optimizedInputTokens();
+        int optimizedMax = quote.optimizedMaxTokens();
+        assertEquals(256, optimizedMax);
+        assertTrue(optimizedInput > originalInput);
+        long baseline = originalInput * 2500L + 800 * 10000L;
+        var comparison = response.costComparison();
+        var original = comparison.baselineOriginal();
+        assertEquals("gpt-4o", original.model());
+        assertEquals(originalInput, original.inputTokens());
+        assertEquals(800, original.outputTokens());
+        assertEquals(originalInput * 2500L, original.inputEstimatedCredits());
+        assertEquals(8_000_000L, original.outputEstimatedCredits());
+        assertEquals(baseline, original.totalEstimatedCredits());
+        assertEquals(0, BigDecimal.valueOf(baseline, 9).compareTo(original.totalEstimatedCostUSD()));
+
+        long modelAndPrompt = optimizedInput * 150L + optimizedMax * 600L;
+        long promptOnly = optimizedInput * 2500L + optimizedMax * 10000L;
+        var expectations = List.of(
+                new ExpectedOption("OPT_1_MODEL_AND_PROMPT", "gpt-4o-mini", 150, 600, modelAndPrompt),
+                new ExpectedOption("OPT_2_PROMPT_ONLY", "gpt-4o", 2500, 10000, promptOnly));
+        assertEquals(2, comparison.options().size());
+        for (var expected : expectations) {
+            var option = comparison.options().stream().filter(value -> value.optionId().name().equals(expected.id()))
+                .findFirst().orElseThrow();
+            long saved = baseline - expected.total();
+            assertEquals(expected.model(), option.estimate().model());
+            assertEquals(optimizedInput * (long) expected.inputUnit(), option.estimate().inputEstimatedCredits());
+            assertEquals(optimizedMax * (long) expected.outputUnit(), option.estimate().outputEstimatedCredits());
+            assertEquals(expected.total(), option.estimate().totalEstimatedCredits());
+            assertEquals(0, BigDecimal.valueOf(expected.total(), 9).compareTo(option.estimate().totalEstimatedCostUSD()));
+            assertEquals(saved, option.savedCredits());
+            assertEquals(String.format(Locale.ROOT, "%.1f%%", saved * 100.0 / baseline), option.savingRate());
+        }
+        String tokenBreakdown = "출력 제한으로 상한 68.0% 축소 (입력 +" + (optimizedInput - originalInput) + ", 출력 -544 토큰) · ";
+        assertEquals(tokenBreakdown
+                + String.format(Locale.ROOT, "모델 변경 gpt-4o → gpt-4o-mini (동일 토큰 기준 비용 %+,d 크레딧)", modelAndPrompt - promptOnly),
+            comparison.options().getFirst().savingBreakdown());
+        assertEquals(tokenBreakdown + "모델 유지 (gpt-4o)", comparison.options().getLast().savingBreakdown());
+    }
+
+    private record ExpectedOption(String id, String model, int inputUnit, int outputUnit, long total) {}
+
+    @Test
     void masksSensitiveDataBeforeHistoryLookupAndHidesTheInternalFingerprint() {
         String masked = "연락처 <PHONE_1>, 메일 <EMAIL_1>";
         var quote = analyze("연락처 010-1234-5678, 메일 pii-test@example.com", 1500, (user, input) -> {
@@ -111,10 +173,13 @@ class PromptAnalysisControllerTest {
     }
 
     private WebTestClient client(PromptHistory history) {
+        var registry = new ModelPricingRegistry(new ModelPricingProperties("test-v1", List.of(
+            new ModelTariff("gpt-4o", LlmProvider.OPENAI, 2500, 10000, 1250),
+            new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 75))));
         var preflight = new PromptPreflight(history, (user, quote) -> {
             assertEquals(USER, user);
             return Mono.fromRunnable(() -> stored.set(quote));
-        });
+        }, new ModelQuotePlanner(registry));
         return WebTestClient.bindToController(new PromptAnalysisController(preflight)).build();
     }
 

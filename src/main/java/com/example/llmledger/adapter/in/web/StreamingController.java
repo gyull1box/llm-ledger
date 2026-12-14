@@ -3,6 +3,8 @@ package com.example.llmledger.adapter.in.web;
 import com.example.llmledger.application.gateway.Gateway;
 import com.example.llmledger.domain.preflight.PromptRules;
 import com.example.llmledger.application.gateway.CompletionExecution;
+import com.example.llmledger.application.gateway.ModelQuotePlanner;
+import com.example.llmledger.domain.preflight.CostComparison;
 import com.example.llmledger.domain.preflight.RoutingOption.Id;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.example.llmledger.application.gateway.ChatInput;
@@ -10,6 +12,7 @@ import com.example.llmledger.application.gateway.ModelRouter;
 import com.example.llmledger.application.gateway.PiiGuardService;
 import com.example.llmledger.application.gateway.StreamingSettlement.ReservationRejected;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -37,6 +40,7 @@ public final class StreamingController {
     private final Gateway gateway;
     private final CompletionExecution execution;
     private final DeliveryAcknowledgements acknowledgements;
+    private final ModelQuotePlanner quotePlanner;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public StreamingController(Gateway gateway) {
@@ -44,14 +48,16 @@ public final class StreamingController {
     }
 
     public StreamingController(Gateway gateway, CompletionExecution execution) {
-        this(gateway, execution, null);
+        this(gateway, execution, null, null);
     }
 
     @Autowired
-    StreamingController(Gateway gateway, CompletionExecution execution, DeliveryAcknowledgements acknowledgements) {
+    StreamingController(Gateway gateway, CompletionExecution execution, DeliveryAcknowledgements acknowledgements,
+                        ModelQuotePlanner quotePlanner) {
         this.gateway = gateway;
         this.execution = execution;
         this.acknowledgements = acknowledgements;
+        this.quotePlanner = quotePlanner;
     }
 
     @PostMapping(path = "/api/v1/chat/stream", consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -122,7 +128,8 @@ public final class StreamingController {
             String reviewedAction = "structured-preview\n" + privacyAction;
             var review = PiiGuardService.review(userId, requestId, reviewedAction, input, null);
             var masked = review == null ? input : review.maskedInput();
-            var optimized = new PromptRules().analyze(masked.messages().getFirst().content(), maxTokens);
+            String maskedPrompt = masked.messages().getFirst().content();
+            var optimized = new PromptRules().analyze(maskedPrompt, maxTokens);
             plannedInput = ChatInput.text(optimized.prompt());
             maxTokens = optimized.maxTokens();
             boolean approvalMissing = review != null && (approval == null
@@ -132,9 +139,12 @@ public final class StreamingController {
                     : execution.estimateHold(request.model(), plannedInput, maxTokens);
                 String message = approvalMissing && approval != null
                     ? "이전 승인을 사용할 수 없습니다. 새 미리보기를 확인해 주세요." : null;
+                String comparisonModel = "gateway".equals(request.model()) ? "gpt-4o" : request.model();
+                var comparison = quotePlanner == null ? null
+                    : quotePlanner.previewComparison(comparisonModel, maskedPrompt, request.maxTokens(), optimized);
                 return Mono.just(ResponseEntity.status(review == null ? HttpStatus.OK : HttpStatus.PRECONDITION_REQUIRED)
                     .cacheControl(org.springframework.http.CacheControl.noStore())
-                    .body(new CompletionReview(plannedInput, review, credits, message)));
+                    .body(new CompletionReview(plannedInput, review, credits, message, comparison)));
             }
             cache = cache && review == null;
         } else {
@@ -253,7 +263,9 @@ public final class StreamingController {
                                  UUID quoteId, Id optionId, Boolean acceptOptimization) {}
     public record PrivacyResponse(String code, String message, PiiGuardService.Review review,
                                   List<PrivacyOption> options) {}
-    public record CompletionReview(ChatInput maskedInput, PiiGuardService.Review review, long estimatedHoldCredits, String message) {}
+    public record CompletionReview(ChatInput maskedInput, PiiGuardService.Review review, long estimatedHoldCredits,
+                                   String message,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL) CostComparison costComparison) {}
 
     public record PrivacyOption(String id, String label) {}
 

@@ -93,6 +93,7 @@ function updateControls() {
   }
   byId("send").disabled = draftLocked;
   byId("load-example").disabled = draftLocked;
+  byId("load-cost-example").disabled = draftLocked;
   for (const id of ["edit-masked", "edit", "cancel"]) {
     byId(id).disabled = busy;
   }
@@ -108,6 +109,7 @@ function clearReview() {
   review.hidden = true;
   preview.textContent = "";
   byId("estimated-hold").hidden = true;
+  renderCostComparison(null);
   approvalExpiry.hidden = true;
   approvalExpiryTime.textContent = "";
   approvalExpiryTime.removeAttribute("datetime");
@@ -177,6 +179,65 @@ function showChoices(items) {
   refreshPreview();
 }
 
+function renderCostComparison(comparison) {
+  const section = byId("cost-comparison");
+  const rows = byId("cost-options");
+  rows.replaceChildren();
+  section.hidden = !comparison;
+  if (!comparison) return;
+
+  const usd = new Intl.NumberFormat("en-US", {
+    style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 9,
+  });
+  const options = [
+    { label: "원본 기준", estimate: comparison.baselineOriginal },
+    ...comparison.options.map((option) => ({
+      ...option, label: option.optionId === "OPT_1_MODEL_AND_PROMPT" ? "OPT_1 · 모델 + 프롬프트" : "OPT_2 · 프롬프트",
+    })),
+  ];
+  for (const { label, estimate, savingBreakdown, savedCredits, savingRate } of options) {
+    const row = rows.insertRow();
+    const heading = document.createElement("th");
+    heading.scope = "row";
+    heading.textContent = label;
+    row.append(heading);
+    if (estimate) {
+      const model = document.createElement("small");
+      model.textContent = estimate.model;
+      heading.append(model);
+      const addCost = (credits, dollars, tokens) => {
+        const cell = row.insertCell();
+        cell.textContent = tokens == null ? "" : creditFormatter.format(tokens) + " 토큰";
+        const amount = document.createElement(tokens == null ? "strong" : "small");
+        amount.textContent = creditFormatter.format(credits) + " 크레딧";
+        const converted = document.createElement("small");
+        converted.textContent = usd.format(dollars);
+        cell.append(amount, converted);
+      };
+      addCost(estimate.inputEstimatedCredits, estimate.inputEstimatedCostUSD, estimate.inputTokens);
+      addCost(estimate.outputEstimatedCredits, estimate.outputEstimatedCostUSD, estimate.outputTokens);
+      addCost(estimate.totalEstimatedCredits, estimate.totalEstimatedCostUSD);
+    } else {
+      const unavailable = row.insertCell();
+      unavailable.colSpan = 3;
+      unavailable.textContent = "선택 불가";
+    }
+    if (savingBreakdown) {
+      const detail = rows.insertRow();
+      detail.className = "cost-breakdown";
+      const cell = detail.insertCell();
+      cell.colSpan = 4;
+      if (estimate) {
+        const savings = document.createElement("span");
+        savings.className = "cost-savings";
+        savings.textContent = creditFormatter.format(savedCredits) + " 크레딧 절감 (" + savingRate + ") · ";
+        cell.append(savings);
+      }
+      cell.append(savingBreakdown);
+    }
+  }
+}
+
 async function execute(request, approvalId, reviewOnly = false) {
   busy = true;
   updateControls();
@@ -216,6 +277,7 @@ async function execute(request, approvalId, reviewOnly = false) {
       estimate.hidden = quote == null;
       if (quote != null) estimate.textContent = "예상 최대 " + creditFormatter.format(quote)
         + " 크레딧 · 미사용분은 실행 후 반환됩니다.";
+      renderCostComparison(data.costComparison);
       byId("approve").textContent = details ? "가명 처리 후 실행" : "승인 후 실행";
       byId("edit-masked").hidden = !details;
       showApprovalExpiry(details?.expiresAt);
@@ -262,6 +324,11 @@ async function execute(request, approvalId, reviewOnly = false) {
 
 byId("load-example").addEventListener("click", () => {
   byId("prompt").value = "아 진짜 왜 이러지? 지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요. AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.";
+  byId("prompt").focus();
+});
+
+byId("load-cost-example").addEventListener("click", () => {
+  byId("prompt").value = "신규 고객 온보딩 회의 결과를 요약해줘. 다음 주 QA 일정과 담당자 인수인계 내용을 포함해줘. 요약은 3개 항목 이내로 정리해줘.";
   byId("prompt").focus();
 });
 
