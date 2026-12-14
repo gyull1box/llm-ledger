@@ -41,6 +41,42 @@ class PromptOptimizerGeneralizationTest {
     }
 
     @Test
+    void treatsTheMultiRegionSagaAndOutboxRequestAsArchitectureAndCodeGeneration() {
+        String source = "안녕하세요! 멀티 리전 환경에서 Redis Cluster와 PostgreSQL 간 분산 트랜잭션 정합성을 보장하기 위한 "
+            + "Saga 패턴 및 Outbox 아키텍처 설계와 장애 시나리오별 보상 트랜잭션 코드를 상세히 작성해 주세요. 감사합니다.";
+        var optimized = optimize(source);
+        var compact = optimizer.compact(source, 800).prompt();
+        for (String result : List.of(optimized, compact)) {
+            String[] sections = result.split("\n\n### ");
+            assertEquals(3, sections.length, result);
+            assertTrue(sections[0].contains("아키텍처 설계"), result);
+            assertTrue(sections[0].contains("보상 트랜잭션 코드 작성"), result);
+            assertFalse(sections[0].contains("원인 분석"), result);
+            assertFalse(result.contains("비교 검토 대상:"), result);
+            assertTrue(sections[1].lines().toList().contains("- 기술 환경: Redis Cluster, PostgreSQL"), result);
+            assertTrue(sections[1].contains("정합성(Saga 패턴, Outbox 아키텍처) 및 장애 시나리오별 보상 트랜잭션 코드"), result);
+            assertTrue(sections[1].contains("- 설명 수준: 상세히"), result);
+            assertFalse(result.contains("작성해 주세요"), result);
+            assertFalse(result.contains("감사합니다"), result);
+            assertTrue(sections[2].contains("아키텍처 설계 근거"), result);
+        }
+    }
+
+    @Test
+    void requiresExplicitWordingToTreatTwoTechnologiesAsAlternatives() {
+        for (String wording : List.of("Redis Cluster vs PostgreSQL", "Redis Cluster와 PostgreSQL 간 차이",
+                "Redis Cluster와 PostgreSQL을 비교", "Redis Cluster와 PostgreSQL의 장단점",
+                "Redis Cluster와 PostgreSQL 중 어떤", "Redis Cluster를 써야 할지 PostgreSQL을 써야 할지")) {
+            var result = optimize(wording + " 알려줘요.");
+            assertTrue(result.contains("- 비교 검토 대상: Redis Cluster vs PostgreSQL"), result);
+        }
+        var result = optimize("Redis Cluster와 PostgreSQL 연동을 구현해 주세요. 출력에서 고객 식별자는 제외해 주세요.");
+        assertFalse(result.contains("비교 검토 대상:"), result);
+        assertTrue(result.contains("- 필수 조건: 출력에서 고객 식별자는 제외"), result);
+        assertFalse(result.contains("제외해 주세요"), result);
+    }
+
+    @Test
     void extractsDebuggingDetailsEvenWhenARepeatedSentenceIsCompressed() {
         String incident = "지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 "
             + "간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요.";
@@ -67,7 +103,7 @@ class PromptOptimizerGeneralizationTest {
         var constraints = sections[1].lines().toList();
         for (String line : List.of("- 기술 환경: Redis, PostgreSQL, R2DBC, JDBC, Docker, Kubernetes",
                 "- 문제 현상: Redis 연결이 끊기면 PostgreSQL 저장이 실패",
-                "- 필수 조건: 재시도는 3회 이내로 제한하는 것이 필수예요.",
+                "- 필수 조건: 재시도는 3회 이내로 제한",
                 "- 비교 검토 대상: R2DBC vs JDBC", "- 비교 검토 대상: Docker vs Kubernetes")) {
             assertTrue(constraints.contains(line), result);
         }

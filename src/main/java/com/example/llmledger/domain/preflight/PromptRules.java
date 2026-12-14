@@ -135,8 +135,12 @@ public final class PromptRules {
 
         String cleaned = String.join("\n", unique);
         boolean explicitFormat = EXPLICIT_FORMAT.matcher(cleaned).find() || lengthSuggestion;
-        var intent = classifyIntent(cleaned);
-        var defaultFormat = !enrich || explicitFormat ? null : intent.format;
+        boolean architectureRequest = PromptDetails.requestsArchitecture(cleaned);
+        var intent = classifyIntent(cleaned, architectureRequest);
+        String defaultFormat = null;
+        if (!explicitFormat && (enrich || architectureRequest)) {
+            defaultFormat = architectureRequest ? PromptDetails.ARCHITECTURE_FORMAT : intent.format;
+        }
         boolean structured = unique.size() > 1 || lengthSuggestion || defaultFormat != null || explicitFormat
             || PromptDetails.hasTechnicalDetails(cleaned);
         boolean conciseRefundGuide = false;
@@ -144,10 +148,11 @@ public final class PromptRules {
             var goals = List.copyOf(slots.get(Slot.GOAL));
             var audience = goals.stream().filter(goal -> AUDIENCE.matcher(goal).find()).toList();
             var objectives = goals.stream().filter(goal -> !audience.contains(goal)).toList();
-            var details = PromptDetails.extract(cleaned, objectives, unique, intent.title);
+            var details = PromptDetails.extract(cleaned, objectives, unique, intent.title, architectureRequest);
             var conditions = slots.get(Slot.CONSTRAINT);
             conditions.removeIf(condition -> details.represented().contains(condition) || details.constraints().stream()
                 .anyMatch(extracted -> extracted.endsWith(": " + condition)));
+            conditions.replaceAll(PromptDetails::requirement);
             conditions.addAll(0, details.constraints());
             for (String goal : objectives) {
                 if (!details.represented().contains(goal) && conditions.stream().noneMatch(condition -> condition.endsWith(goal))) {
@@ -219,7 +224,10 @@ public final class PromptRules {
             List.of(new Feedback(CONTEXT_REORDERED, "이동 목적과 출발·도착 조건을 추출했습니다.")));
     }
 
-    private static Intent classifyIntent(String text) {
+    private static Intent classifyIntent(String text, boolean architectureRequest) {
+        if (architectureRequest) {
+            return Intent.GENERATION_DRAFT;
+        }
         if (CODE.matcher(text).find()) {
             return Intent.ANALYSIS_DEBUG;
         }

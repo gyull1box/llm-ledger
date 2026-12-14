@@ -5,17 +5,30 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 final class PromptDetails {
     private static final String TECHNOLOGY = "Spring WebFlux|Spring Boot|Lua Script|AtomicBoolean|PostgreSQL|"
         + "Testcontainers|WireMock|Resilience4j|Kubernetes|JavaScript|TypeScript|pgvector|Gradle|R2DBC|"
-        + "Redis|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|JDBC|SQL";
+        + "Redis(?: Cluster)?|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|JDBC|SQL";
     private static final Pattern STACK = Pattern.compile("(?i)(?<![A-Za-z0-9_])(?:" + TECHNOLOGY + ")(?![A-Za-z0-9_])");
     private static final String TARGET_WORD = "[A-Za-z][A-Za-z0-9_+-]*(?:\\.[A-Za-z0-9_+-]+)*";
     private static final String TARGET = TARGET_WORD + "(?: " + TARGET_WORD + "){0,2}";
-    private static final Pattern COMPARISON = Pattern.compile(
-        "(?i)(?<first>" + TARGET + ")\\s*(?:vs\\.?\\s+|(?:을|를|이|가|와|과)?\\s*(?:써야\\s*할지|사용해야\\s*할지)\\s*|(?:와|과)\\s*)"
-            + "(?<second>" + TARGET + ")(?=\\s*(?:에서\\s*막아야\\s*할지|[을를]\\s*(?:써야|사용해야)\\s*할지|의\\s*장단점|[.!?,\\r\\n]|$)|\\s)");
+    private static final String CHOOSE = "(?:써야|사용해야)\\s*할지";
+    private static final Pattern DIRECT_COMPARISON = Pattern.compile(
+        "(?i)(?<first>" + TARGET + ")\\s*(?:vs\\.?\\s+|[을를이가]?\\s*" + CHOOSE + "\\s*)(?<second>" + TARGET + ")");
+    private static final Pattern JOINED_COMPARISON = Pattern.compile(
+        "(?<first>" + TARGET + ")[와과]\\s*(?<second>" + TARGET + ")"
+            + "(?=\\s*(?:(?:간|사이)의?|[의을를])?\\s*(?:차이|비교|장단점|중\\s*어떤|[을를이가]?\\s*" + CHOOSE + "))");
+    private static final Pattern ARCHITECTURE_REQUEST = Pattern.compile("설계|아키텍처|코드\\s*작성|구현|패턴");
+    private static final Pattern DESIGN_WITH_CODE = Pattern.compile(
+        "(?<context>.+?)[을를]\\s*(?:보장|확보|유지)하기\\s*위한\\s+(?<design>.+?)\\s+아키텍처\\s*설계"
+            + "\\s*(?:와|및)\\s*(?<code>.+?)\\s+코드[을를]?");
+    private static final Pattern AUTHORING_ENDING = Pattern.compile("(?:\\s+(?:상세히|자세히|상세하게))?\\s*작성$");
+    private static final Pattern REQUIRED_ENDING = Pattern.compile("\\s*(?:하는\\s*것이\\s*)?필수(?:예요|입니다)$");
+    private static final Pattern INCLUDE_ENDING = Pattern.compile("\\s*꼭\\s*넣어야\\s*해(?:요)?$");
+    private static final String ARCHITECTURE_PURPOSE = "아키텍처 설계 및 구현 코드 작성";
+    static final String ARCHITECTURE_FORMAT = "구성: 아키텍처 설계 근거 → 컴포넌트와 처리 흐름 → 구현 코드";
     private static final Pattern REQUIRED =
         Pattern.compile("꼭\\s*넣어야|필수|반드시|영업일|제외|금지|유지|해야\\s*해");
     private static final Pattern CONDITION = Pattern.compile("하면|할\\s*때|으면|기면|되면|해서|돼서|되어|인데|경우|시점");
@@ -45,26 +58,42 @@ final class PromptDetails {
     private PromptDetails() {}
 
     static boolean hasTechnicalDetails(String text) {
-        return STACK.matcher(text).find() || COMPARISON.matcher(text).find();
+        return STACK.matcher(text).find() || DIRECT_COMPARISON.matcher(text).find() || JOINED_COMPARISON.matcher(text).find();
     }
 
-    static Details extract(String text, List<String> goals, List<String> sentences, String intentTitle) {
+    static boolean requestsArchitecture(String text) {
+        return ARCHITECTURE_REQUEST.matcher(text).find();
+    }
+
+    static Details extract(String text, List<String> goals, List<String> sentences, String intentTitle, boolean architectureRequest) {
         var constraints = new ArrayList<String>();
         var stack = STACK.matcher(text).results().map(MatchResult::group).distinct().toList();
         if (!stack.isEmpty()) {
             constraints.add("기술 환경: " + String.join(", ", stack));
         }
 
-        var comparisons = COMPARISON.matcher(text).results()
+        var comparisons = Stream.concat(DIRECT_COMPARISON.matcher(text).results(),
+                JOINED_COMPARISON.matcher(text).results())
             .map(match -> match.group("first") + " vs " + match.group("second")).distinct().toList();
-        boolean refundGuide = stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))
+        boolean refundGuide = !architectureRequest && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))
             && comparisons.contains("AtomicBoolean vs Lua Script") && sentences.stream().map(PromptDetails::cleanClause)
                 .anyMatch(sentence -> DISCONNECTED_CLIENT.matcher(sentence).find() && REFUND_PROBLEM.matcher(sentence).find()
                     && INCREASED_BALANCE.matcher(sentence).find());
         var represented = new ArrayList<String>();
+        var architecture = architectureRequest ? architecture(sentences) : null;
+        if (architecture != null) {
+            constraints.add("필수 포함 내용: " + architecture.requirement());
+            if (architecture.source().matches(".*(?:상세히|자세히|상세하게).*")) {
+                constraints.add("설명 수준: 상세히");
+            }
+            represented.add(architecture.source());
+        }
         boolean refundIncident = false;
         var conditions = new LinkedHashSet<String>();
         for (String sentence : sentences) {
+            if (represented.contains(sentence)) {
+                continue;
+            }
             String content = cleanClause(sentence);
             if (DISCONNECTED_CLIENT.matcher(content).find() && REFUND_PROBLEM.matcher(content).find()) {
                 refundIncident = true;
@@ -84,7 +113,7 @@ final class PromptDetails {
                 continue;
             }
             if (REQUIRED.matcher(content).find()) {
-                conditions.add("필수 조건: " + CONNECTOR.matcher(sentence).replaceFirst(""));
+                conditions.add("필수 조건: " + requirement(sentence));
                 represented.add(sentence);
             } else if (CONDITION.matcher(content).find()) {
                 conditions.add("문제 현상: " + INCIDENT_ENDING.matcher(content).replaceFirst("$1"));
@@ -100,7 +129,9 @@ final class PromptDetails {
         }
 
         String purpose = compactPurpose(goals, sentences, intentTitle);
-        if (refundGuide) {
+        if (architecture != null) {
+            purpose = architecture.purpose();
+        } else if (refundGuide) {
             purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 중복 환불(이중 적립) 버그 " + intentTitle;
             sentences.stream().filter(sentence -> REFUND_REMEDIES.matcher(cleanClause(sentence)).matches())
                 .forEach(represented::add);
@@ -110,8 +141,35 @@ final class PromptDetails {
         return new Details(purpose, List.copyOf(constraints), List.copyOf(represented), refundGuide);
     }
 
+    private static Architecture architecture(List<String> sentences) {
+        var source = sentences.stream().filter(PromptDetails::requestsArchitecture)
+            .filter(sentence -> REQUEST_ENDING.matcher(sentence).find()).findFirst()
+            .orElseGet(() -> sentences.stream().filter(PromptDetails::requestsArchitecture).findFirst().orElse(sentences.getFirst()));
+        String topic = AUTHORING_ENDING.matcher(cleanClause(source)).replaceFirst("").strip();
+        var design = DESIGN_WITH_CODE.matcher(topic);
+        if (design.matches()) {
+            String context = design.group("context").replace("환경에서 ", "환경 ");
+            String approach = design.group("design");
+            String code = design.group("code");
+            String integration = context.replaceFirst("(?<=[A-Za-z])(?:와|과)\\s+(?=[A-Za-z].*\\s간\\s)", "-");
+            String labels = approach.replace(" 패턴", "").replaceAll("\\s+(?:및|와|과)\\s+", "·");
+            String purpose = integration + "을 위한 " + labels + " 아키텍처 설계 및 " + code + " 코드 작성";
+            String scope = context + "(" + approach.replaceAll("\\s+(?:및|와|과)\\s+", ", ") + " 아키텍처) 및 " + code + " 코드";
+            return new Architecture(purpose, scope, source);
+        }
+        String subject = topic.replaceFirst("\\s*(?:아키텍처\\s*)?(?:설계|구현|코드|패턴)[을를]?\\s*$", "").strip();
+        String purpose = subject.isBlank() ? ARCHITECTURE_PURPOSE : subject + " " + ARCHITECTURE_PURPOSE;
+        return new Architecture(purpose, topic, source);
+    }
+
+    static String requirement(String sentence) {
+        String content = cleanClause(sentence);
+        content = REQUIRED_ENDING.matcher(content).replaceFirst("");
+        return INCLUDE_ENDING.matcher(content).replaceFirst(" 포함").strip();
+    }
+
     private static String compactPurpose(List<String> goals, List<String> sentences, String intentTitle) {
-        return java.util.stream.Stream.concat(goals.stream(), sentences.stream())
+        return Stream.concat(goals.stream(), sentences.stream())
             .filter(sentence -> !REQUIRED.matcher(sentence).find() && REQUEST_ENDING.matcher(sentence).find())
             .map(sentence -> {
                 String[] clauses = CLAUSES.split(cleanClause(sentence));
@@ -135,4 +193,5 @@ final class PromptDetails {
     }
 
     record Details(String purpose, List<String> constraints, List<String> represented, boolean refundGuide) {}
+    private record Architecture(String purpose, String requirement, String source) {}
 }

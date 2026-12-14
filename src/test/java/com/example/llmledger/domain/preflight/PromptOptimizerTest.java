@@ -32,7 +32,7 @@ class PromptOptimizerTest {
             .prompt().contains("- 도착지: 길음역"));
         assertTrue(optimizer.analyze(
             "오후 5시에 퇴근인데 여긴 방배카페골목이고 집은 길음역임. 가장 빨리 갈 수 있나? 택시는 제외해줘.", 800)
-            .prompt().contains("택시는 제외해줘."));
+            .prompt().contains("- 필수 조건: 택시는 제외"));
     }
 
     @Test
