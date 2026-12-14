@@ -44,7 +44,7 @@ public final class PromptRules {
         "(?<subject>.+?)\\s*(?:요약|정리|번역|설명|계산)해\\s*(?:줘(?:요)?|주세요)[.!?。！？]*$");
     private static final Pattern UNSPECIFIED_SUBJECT = Pattern.compile(
         "(?:(?:이|그|저)\\s*|(?:위|아래)(?:의)?\\s*)?(?:내용|자료|문서|텍스트|이것|이거|그것|그거)[을를]?");
-    private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|트러블슈팅|중복\\s*실행|리뷰|코드|왜");
+    private static final Pattern CODE = Pattern.compile("해결\\s*코드|에러|오류|원인|버그|안\\s*돼요|트러블슈팅|중복\\s*실행|리뷰|코드|왜|\\b(?:NPE|NullPointerException)\\b");
     private static final Pattern DRAFT = Pattern.compile("초안|문자|메일|안내문|작성|기획");
     private static final Pattern LEADING_NOISE = Pattern.compile(
         "^(?:(?:안녕하세요|오늘도\\s*고생이\\s*많으십니다|너무\\s*급해서요|아\\s*진짜\\s*왜\\s*이러지|아\\s*그리고)[\\s.!?。！？,]+)+");
@@ -55,28 +55,40 @@ public final class PromptRules {
     private static final String RANKED_OPTIONS =
         "구성: 우선순위별 핵심 요약 리스트 (최대 3개 안, 항목별 예상 소요 시간/비용 및 핵심 근거 포함)";
     private static final String SUGGESTED_LIMIT = "핵심 10개 항목 이내로 작성해줘.";
+    private static final String CODE_DEBUG_FORMAT = "구성: 발생 원인 요약 → 근거 코드 → 수정 코드";
     private static final int CONCISE_REFUND_GUIDE_MAX_TOKENS = 640;
 
     public Result analyze(String original, int maxTokens) {
-        if (!preservesLayout(original) && isClearSingleRequest(original, Integer.MAX_VALUE)) {
-            return alreadyOptimized(original, maxTokens);
-        }
-        return analyze(original, maxTokens, true);
+        return optimize(original, maxTokens, Mode.STRUCTURED, Integer.MAX_VALUE);
     }
 
     public Result compact(String original, int maxTokens) {
-        return analyze(original, maxTokens, false);
+        return optimize(original, maxTokens, Mode.COMPACT, Integer.MAX_VALUE);
     }
 
     public Result adaptive(String original, int maxTokens, int inputTokens) {
-        if (preservesLayout(original)) {
-            return analyze(original, maxTokens);
+        return optimize(original, maxTokens, Mode.ADAPTIVE, inputTokens);
+    }
+
+    private Result optimize(String original, int maxTokens, Mode mode, int inputTokens) {
+        var separated = CodeBlockPreservingOptimizer.extract(original);
+        String prose = separated.prose();
+        boolean hasCode = separated.hasCode();
+        if (isStructured(prose) || (!hasCode && preservesLiterals(prose)) || (hasCode && prose.isBlank())) {
+            return new Result(original, maxTokens, new Quality(100, 100), List.of());
         }
-        if (isClearSingleRequest(original, inputTokens)) {
+        if (!hasCode && mode != Mode.COMPACT && isClearSingleRequest(original, inputTokens)) {
             return alreadyOptimized(original, maxTokens);
         }
-        if (inputTokens <= 25) {
-            var diagnosis = analyze(original, maxTokens, false);
+        var result = mode == Mode.ADAPTIVE
+            ? adaptiveProse(prose, maxTokens, inputTokens, hasCode)
+            : analyzeProse(prose, maxTokens, mode == Mode.STRUCTURED, hasCode);
+        return separated.restore(result);
+    }
+
+    private Result adaptiveProse(String original, int maxTokens, int inputTokens, boolean hasCode) {
+        if (!hasCode && inputTokens <= 25) {
+            var diagnosis = analyzeProse(original, maxTokens, false, false);
             var feedback = new ArrayList<>(diagnosis.feedback().stream()
                 .filter(item -> item.type() == BROAD_REQUEST || item.type() == MISSING_CONSTRAINTS).toList());
             feedback.add(new Feedback(CONTEXT_REORDERED, "짧은 요청에 맞춰 간결한 지시를 적용했습니다."));
@@ -88,7 +100,7 @@ public final class PromptRules {
             int budget = Math.min(maxTokens, Math.max(300, maxTokens / 2));
             return new Result("[요청] " + original.strip() + "\n[제약] " + concise, budget, diagnosis.quality(), feedback);
         }
-        var result = analyze(original, maxTokens);
+        var result = analyzeProse(original, maxTokens, true, hasCode);
         if (result.maxTokens() == maxTokens && result.prompt().startsWith(Slot.GOAL.heading)
                 && result.prompt().contains(CONCISE) && !hasExplicitFormat(original)
                 && result.feedback().stream().noneMatch(item -> item.type() == BROAD_REQUEST || item.type() == MISSING_CONSTRAINTS)) {
@@ -122,18 +134,17 @@ public final class PromptRules {
         return NAMED_FORMAT.matcher(text).find() || OUTPUT_LENGTH.matcher(text).find();
     }
 
-    private static boolean preservesLayout(String original) {
-        return original.indexOf(96) >= 0 || original.contains("\"") || original.contains("“") || original.contains("‘")
-            || original.startsWith(Slot.GOAL.heading) && original.contains(Slot.CONSTRAINT.heading)
-                && original.contains(Slot.FORMAT.heading);
+    private static boolean preservesLiterals(String original) {
+        return original.indexOf(96) >= 0 || original.contains("\"") || original.contains("“") || original.contains("‘");
     }
 
-    private Result analyze(String original, int maxTokens, boolean enrich) {
+    private static boolean isStructured(String original) {
+        return original.startsWith(Slot.GOAL.heading) && original.contains(Slot.CONSTRAINT.heading)
+            && original.contains(Slot.FORMAT.heading);
+    }
+
+    private Result analyzeProse(String original, int maxTokens, boolean enrich, boolean hasCode) {
         var feedback = new ArrayList<Feedback>();
-        // Protected code and quoted literals retain their source layout.
-        if (preservesLayout(original)) {
-            return new Result(original, maxTokens, new Quality(100, 100), List.of());
-        }
         var route = FAST_ROUTE.matcher(original.strip());
         if (route.matches()) {
             String time = route.group("time");
@@ -164,7 +175,7 @@ public final class PromptRules {
                 }
             }
         }
-        if (unique.isEmpty()) {
+        if (unique.isEmpty() && !hasCode) {
             unique.add(original.strip());
             courtesyRemoved = false;
         }
@@ -213,10 +224,15 @@ public final class PromptRules {
         String cleaned = String.join("\n", unique);
         boolean explicitFormat = !formats.isEmpty();
         boolean architectureRequest = PromptDetails.requestsArchitecture(cleaned);
-        var intent = classifyIntent(cleaned, architectureRequest);
+        var intent = classifyIntent(cleaned, architectureRequest, hasCode);
         String defaultFormat = null;
-        if (!explicitFormat && (enrich || architectureRequest)) {
-            defaultFormat = architectureRequest ? PromptDetails.ARCHITECTURE_FORMAT : intent.format;
+        if (!explicitFormat && (enrich || architectureRequest || hasCode)) {
+            defaultFormat = intent.format;
+            if (architectureRequest) {
+                defaultFormat = PromptDetails.ARCHITECTURE_FORMAT;
+            } else if (hasCode && intent == Intent.ANALYSIS_DEBUG) {
+                defaultFormat = CODE_DEBUG_FORMAT;
+            }
             if (intent == Intent.SUMMARY_EXTRACT && !lengths.isEmpty()) {
                 defaultFormat = "구성: 핵심 요약 불릿 포인트";
             }
@@ -304,7 +320,7 @@ public final class PromptRules {
             List.of(new Feedback(CONTEXT_REORDERED, "이동 목적과 출발·도착 조건을 추출했습니다.")));
     }
 
-    private static Intent classifyIntent(String text, boolean architectureRequest) {
+    private static Intent classifyIntent(String text, boolean architectureRequest, boolean hasCode) {
         if (architectureRequest) {
             return Intent.GENERATION_DRAFT;
         }
@@ -317,7 +333,10 @@ public final class PromptRules {
         if (SUMMARY.matcher(text).find()) {
             return Intent.SUMMARY_EXTRACT;
         }
-        return OPTIONS.matcher(text).find() ? Intent.COMPARISON_DECISION : Intent.GENERATION_DRAFT;
+        if (OPTIONS.matcher(text).find()) {
+            return Intent.COMPARISON_DECISION;
+        }
+        return hasCode ? Intent.ANALYSIS_DEBUG : Intent.GENERATION_DRAFT;
     }
 
     private enum Intent {
@@ -417,6 +436,8 @@ public final class PromptRules {
         }
         return output.toString();
     }
+
+    private enum Mode { STRUCTURED, COMPACT, ADAPTIVE }
 
     private enum Slot {
         GOAL("### 1. 목적 및 대상"),

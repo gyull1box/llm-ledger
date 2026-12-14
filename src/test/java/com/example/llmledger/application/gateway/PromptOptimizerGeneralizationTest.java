@@ -42,6 +42,51 @@ class PromptOptimizerGeneralizationTest {
     }
 
     @Test
+    void optimizesProseAroundFencedCodeAndKeepsTheExactCodeInTheReview() {
+        String block = """
+            ```java
+            public Mono<Void> settle(String key) {
+              return redis.opsForValue().get(key).then();
+            }
+            ```""";
+        String original = "안녕하세요! 아래 코드에서 NPE가 나는데 원인 좀 알려주세요.\n" + block + "\n감사합니다.";
+        for (var result : List.of(optimizer.analyze(original, 800), PromptOptimization.legacyPreview(original, 800))) {
+            String optimized = result.prompt();
+            assertFalse(optimized.equals(original), optimized);
+            assertFalse(optimized.contains("안녕하세요!"), optimized);
+            assertFalse(optimized.contains("감사합니다."), optimized);
+            assertTrue(result.feedback().stream().anyMatch(item -> item.type() == FeedbackType.BOILERPLATE_REMOVED));
+            assertFalse(result.feedback().stream().anyMatch(item -> item.type() == FeedbackType.ALREADY_OPTIMIZED));
+            assertTrue(optimized.startsWith("### 1. 목적 및 대상\n"), optimized);
+            assertTrue(optimized.contains("\n### 2. 핵심 제약사항"), optimized);
+            assertTrue(optimized.contains("\n### 3. 출력 형식"), optimized);
+            assertTrue(optimized.contains("발생 원인 요약"), optimized);
+            assertTrue(optimized.endsWith("\n### 대상 코드\n\n" + block), optimized);
+            assertEquals(optimized.indexOf(block), optimized.lastIndexOf(block));
+            assertEquals(optimized, optimizer.analyze(optimized, 800).prompt());
+        }
+    }
+
+    @Test
+    void preservesMultipleCodeBlocksWithMixedLineEndingsAndLiteralBackticks() {
+        String first = "  ```java\r\n\tString fence = \"```\";\r\n\t// JSON $1 \\경로\r\n  ``` ";
+        String second = "````sql\n  SELECT '$1';\n````";
+        String original = "안녕하세요! NPE 원인 좀 알려주세요.\r\n" + first + "\r\n"
+            + "두 번째 코드와 __CODE_BLOCK_0__ 상수의 연관성을 알려주세요.\n" + second + "\n감사합니다.";
+
+        var result = optimizer.compact(original, 800);
+        String section = "\n\n### 대상 코드\n\n";
+        int codeSection = result.prompt().indexOf(section);
+        assertTrue(codeSection > 0, result.prompt());
+        String prose = result.prompt().substring(0, codeSection);
+        assertTrue(prose.contains("__CODE_BLOCK_0__"), prose);
+        assertFalse(prose.contains("형식: JSON"), prose);
+        assertFalse(prose.contains("안녕하세요"), prose);
+        assertFalse(prose.contains("감사합니다"), prose);
+        assertEquals(first + "\n\n" + second, result.prompt().substring(codeSection + section.length()));
+    }
+
+    @Test
     void treatsTheMultiRegionSagaAndOutboxRequestAsArchitectureAndCodeGeneration() {
         String source = "안녕하세요! 멀티 리전 환경에서 Redis Cluster와 PostgreSQL 간 분산 트랜잭션 정합성을 보장하기 위한 "
             + "Saga 패턴 및 Outbox 아키텍처 설계와 장애 시나리오별 보상 트랜잭션 코드를 상세히 작성해 주세요. 감사합니다.";
