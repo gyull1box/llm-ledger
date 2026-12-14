@@ -50,7 +50,7 @@ final class PromptDetails {
         "클라이언트.{0,30}(?:창\\s*닫|연결.{0,8}(?:종료|끊)|연결\\s*해제|끊길\\s*때)");
     private static final Pattern NPE = Pattern.compile("\\b(?:NPE|NullPointerException)\\b");
     private static final Pattern REDIS_CLIENT = Pattern.compile("(?i)\\b(?:redisTemplate|reactiveRedisTemplate|redis)\\s*\\.");
-    private static final Pattern JAVA_FENCE = Pattern.compile("^\\h*`{3,}java\\h*\\R", Pattern.CASE_INSENSITIVE);
+    private static final Pattern JAVA_FENCE = Pattern.compile("^\\h*`{3,}java\\h*(?:\\R|(?:\\\\r)?\\\\n)", Pattern.CASE_INSENSITIVE);
     private static final Pattern INCREASED_BALANCE = Pattern.compile("돈이\\s*늘어|잔액.{0,10}(?:증가|늘어)");
     private static final Pattern REFUND_REPORT = Pattern.compile(
         "Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 (?<sporadic>간헐적으로 )?"

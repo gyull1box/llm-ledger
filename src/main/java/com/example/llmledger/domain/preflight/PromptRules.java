@@ -103,8 +103,9 @@ public final class PromptRules {
         var seen = new LinkedHashSet<String>();
         boolean noiseRemoved = false;
         boolean duplicate = false;
-        var boundaries = HEADING.matcher(separated.marked()).find() ? LINES : SENTENCES;
-        for (String raw : boundaries.split(separated.marked().strip())) {
+        String markedInput = separated.proseBoundaries();
+        var boundaries = HEADING.matcher(markedInput).find() ? LINES : SENTENCES;
+        for (String raw : boundaries.split(markedInput.strip())) {
             String sentence = raw.strip();
             String cleaned = LEADING_NOISE.matcher(sentence).replaceFirst("");
             if (!sentence.contains("\"") && !sentence.contains("“") && !sentence.contains("`")) {
@@ -129,7 +130,7 @@ public final class PromptRules {
                 }
             }
         }
-        String marked = noiseRemoved || duplicate ? String.join("\n", lines) : separated.marked();
+        String marked = noiseRemoved || duplicate ? String.join("\n", lines) : markedInput;
         var sentences = SENTENCES.splitAsStream(separated.prose(marked).strip())
             .map(String::strip).filter(sentence -> !sentence.isEmpty()).toList();
         var feedback = new ArrayList<Feedback>();

@@ -198,7 +198,7 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 | `ModelPricingRegistryTest`, `OptimizationDecisionTest` | 모델 단가, 캐시 할인, 정수 범위와 승인 상태. |
 | `SettlementQueueAlertsTest` | 아웃박스·DLQ 경보 임계치, 관측 실패와 복구. |
 
-최신 검증에서 Gradle 테스트 92건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
+최신 검증에서 Gradle 테스트 93건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
 
 <details>
 <summary>선택 검증 및 연동</summary>

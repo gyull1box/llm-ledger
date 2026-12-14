@@ -15,6 +15,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -64,13 +66,15 @@ class ComprehensivePreflightVerificationTest {
         });
     }
 
-    @Test
-    void extractsTheNpeConditionAndPreservesTheFencedCode() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void extractsTheNpeConditionAndPreservesTheFencedCode(boolean escapedLineBreaks) {
         String fence = "\u0060".repeat(3);
-        String code = fence + "java\npublic Mono<Long> release(String key) {\n"
-            + "  return redisTemplate.opsForValue().increment(key, 100L);\n}\n" + fence;
-        String input = "아 진짜 미치겠네 왜 NPE가 자꾸 터지죠? 아래 WebFlux 코드에서 클라이언트 끊길 때 터지는 원인 좀 알려주세요.\n"
-            + code + "\n \t 감사합니다.  ";
+        String lineBreak = escapedLineBreaks ? "\\n" : "\n";
+        String code = String.join(lineBreak, fence + "java", "public Mono<Long> release(String key) {",
+            "  return redisTemplate.opsForValue().increment(key, 100L);", "}", fence);
+        String input = "아 진짜 미치겠네 왜 NPE가 자꾸 터지죠? 아래 WebFlux 코드에서 클라이언트 끊길 때 터지는 원인 좀 알려주세요."
+            + lineBreak + code + lineBreak + " \t 감사합니다.  ";
         verify(input, 800, quote -> {
             assertFeedback(quote, FeedbackType.BOILERPLATE_REMOVED);
             assertContains(quote, "원인 분석 및 해결 방안 도출", "기술 환경: WebFlux, Redis, Java",

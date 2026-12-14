@@ -44,6 +44,15 @@ final class CodeBlockPreservingOptimizer {
             return hasCode() ? markers().matcher(text).replaceAll("\n") : text;
         }
 
+        String proseBoundaries() {
+            if (!hasCode()) {
+                return marked;
+            }
+            // Pasted snippets can represent the breaks next to a fence as literal JSON-style escapes.
+            return marked.replaceAll("(?:\\\\r)?\\\\n(?=" + Pattern.quote(markerPrefix) + ")", "\n")
+                .replaceAll("(" + Pattern.quote(markerPrefix) + "[0-9]+__)(?:\\\\r)?\\\\n", "$1\n");
+        }
+
         String restoreInPlace(String text) {
             return hasCode() ? markers().matcher(text).replaceAll(hit ->
                 Matcher.quoteReplacement(blocks.get(Integer.parseInt(hit.group(1))))) : text;
