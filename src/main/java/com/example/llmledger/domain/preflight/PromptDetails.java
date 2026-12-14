@@ -172,7 +172,7 @@ final class PromptDetails {
                 conditions.add("필수 조건: " + requirement(sentence));
                 represented.add(sentence);
             } else if (CONDITION.matcher(content).find()) {
-                conditions.add("문제 현상: " + INCIDENT_ENDING.matcher(content).replaceFirst("$1"));
+                conditions.add("문제 현상: " + INCIDENT_ENDING.matcher(requirement(sentence)).replaceFirst("$1"));
                 represented.add(sentence);
             }
         }
@@ -246,7 +246,8 @@ final class PromptDetails {
     }
 
     static String requirement(String sentence) {
-        String content = cleanClause(sentence);
+        String content = stripOutputDirective(sentence);
+        content = cleanEnding(NounPhraseNormalizer.normalize(content));
         content = REQUIRED_ENDING.matcher(content).replaceFirst("");
         return INCLUDE_ENDING.matcher(content).replaceFirst(" 포함").strip();
     }
@@ -271,11 +272,19 @@ final class PromptDetails {
     }
 
     private static String cleanClause(String sentence) {
+        return cleanEnding(stripOutputDirective(sentence));
+    }
+
+    private static String stripOutputDirective(String sentence) {
         String content = CONNECTOR.matcher(sentence).replaceFirst("");
         var output = OUTPUT_DIRECTIVE.matcher(content);
         if (output.find()) {
             return content.substring(0, output.start()).strip().replaceFirst("[을를]$", "");
         }
+        return content;
+    }
+
+    private static String cleanEnding(String content) {
         content = WORRY_ENDING.matcher(content).replaceFirst(" 우려");
         var ending = REQUEST_ENDING.matcher(content);
         if (ending.find()) {

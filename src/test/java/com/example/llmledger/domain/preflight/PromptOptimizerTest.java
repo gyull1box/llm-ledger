@@ -5,9 +5,34 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class PromptOptimizerTest {
     private final PromptRules optimizer = new PromptRules();
+
+    @ParameterizedTest
+    @CsvSource({
+        "긴급 문의는 <PHONE_2>로 연락해 달라고 명시해 주세요!, 긴급 문의 시 <PHONE_2> 연락 안내 필수 포함",
+        "증빙을 제출해 달라고 적어 주세요., 증빙 제출 안내 필수 포함",
+        "서류를 등록해 달라고 포함해 주세요., 서류 등록 안내 필수 포함",
+        "배송 일정을 꼭 체크해야 하고 표로 정리해줘., 배송 일정 필수 확인 및 반영",
+        "환불 일정을 꼭 체크해 주세요., 환불 일정 필수 확인 및 반영",
+        "마감 시각도 확인해 주세요., 마감 시각도 필수 확인 및 반영",
+        "보안 정책을 반영해 주세요., 보안 정책 필수 확인 및 반영",
+        "취소 내역은 신경 써 주세요., 취소 내역은 필수 확인 및 반영",
+        "변경 요청이 접수되었어요., 변경 요청 접수 건 기준",
+        "환불 관련 문의하셨는데., 환불 관련 접수 건 기준",
+        "담당자 연락 주셨어요., 담당자 접수 건 기준",
+        "안내 문구를 정중하게 작성해 주세요., 안내 문구 정중하게 작성",
+        "추가 일정을 부탁드립니다., 추가 일정 반영",
+        "금액 검증을 포함하는 것이 필수입니다., 금액 검증을 포함",
+        "재시도는 3회 이내입니다., 재시도는 3회 이내",
+        "택시는 제외해 주세요., 택시는 제외"
+    })
+    void normalizesOnlyConstraintEndings(String input, String expected) {
+        assertEquals(expected, PromptDetails.requirement(input));
+    }
 
     @Test
     void structuresSeparateArchitectureRequirementsWithoutCopyingOrTruncatingThePurpose() {

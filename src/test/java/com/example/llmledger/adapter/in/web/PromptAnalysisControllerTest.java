@@ -187,6 +187,28 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
+    void normalizesRefundInstructionsWithoutLosingMaskedContactsOrTheDeadline() {
+        String prompt = "방금 고객님이 이메일 test.user@gmail.com 이랑 계좌 110-987-654321 보내주셨어요. "
+            + "영업일 기준 2일 안에 환불 입금된다는 안내 문자 정중하게 써주세요. "
+            + "급한 문의는 대표번호 1588-1234로 연락 달라고 꼭 넣어주세요.";
+        var quote = meteredAnalysis(prompt, 800);
+        String result = quote.structuredOptimizedPrompt();
+        String constraints = result.split("\n\n### ")[1];
+        assertTrue(types(quote).contains(FeedbackType.PII_MASKED_WARNING));
+        assertTrue(constraints.contains("- 조건: 급한 문의 시 대표번호 <PHONE_1> 연락 안내 필수 포함\n"), result);
+        assertTrue(constraints.contains("영업일 기준 2일 안에 환불 입금 안내 문자 정중하게 작성\n"), result);
+        assertTrue(constraints.contains("이메일 <EMAIL_1> 및 계좌 <ACCOUNT_1> 접수 건 기준\n"), result);
+        for (String token : List.of("<EMAIL_1>", "<ACCOUNT_1>", "<PHONE_1>")) {
+            assertEquals(1, result.split(token, -1).length - 1, result);
+        }
+        for (String removed : List.of("넣어주세요", "써주세요", "주셨어요", "달라고", "test.user@gmail.com",
+                "110-987-654321", "1588-1234")) {
+            assertFalse(result.contains(removed), result);
+        }
+        assertTrue(quote.costComparison().options().getLast().savedCredits() > 0);
+    }
+
+    @Test
     void masksTheServiceNumberAndPlacesEachInterruptionNoticeDetailOnce() {
         String prompt = "오늘 새벽 2시부터 4시까지 DB 인덱스 재구성 작업 때문에 결제 서비스가 일시 중단됩니다. "
             + "고객센터 문의 폭주하지 않게 앱 공지사항 문구 정중하게 작성해 주세요. 문의처는 1588-0000 입니다.";
