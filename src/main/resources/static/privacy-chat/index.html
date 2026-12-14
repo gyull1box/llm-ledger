@@ -47,12 +47,14 @@
         <p id="status" role="status">요청을 검토하면 여기에 결과가 표시됩니다.</p>
         <div id="guidance" hidden>
           <p id="guidance-detail"></p>
-          <h3>메시지에 추가할 예시 선택</h3>
-          <p class="comparison-note">선택한 문장은 입력란 끝에 추가됩니다. 실제 상황에 맞게 수정한 뒤 다시 검토해 주세요.</p>
+          <h3>보완할 항목 선택</h3>
+          <p class="comparison-note">항목을 선택하면 메시지 끝에 추가됩니다. 대괄호 부분을 실제 조건으로 바꾼 뒤 다시 검토해 주세요.</p>
           <div id="guide-options"></div>
         </div>
         <div id="review" hidden>
-          <h3 id="preview-title">최적화된 프롬프트</h3>
+          <h3 id="preview-title">프롬프트 개선안</h3>
+          <p class="comparison-note" id="review-basis" hidden></p>
+          <pre id="preview" tabindex="0"></pre>
           <p id="approval-expiry" hidden>승인 만료 시각 <time id="approval-expiry-time"></time></p>
           <p id="estimated-hold" hidden></p>
           <div id="cost-comparison" hidden>
@@ -65,7 +67,6 @@
               </table>
             </div>
           </div>
-          <pre id="preview" tabindex="0"></pre>
           <ul id="suggestions" hidden></ul>
           <details id="privacy-items" hidden>
             <summary>민감정보 항목별 처리</summary>

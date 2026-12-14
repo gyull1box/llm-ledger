@@ -69,6 +69,17 @@ class PromptOptimizerTest {
     }
 
     @Test
+    void extractsTripFieldsInDifferentOrdersWithoutAssumingACommuteForOtherTasks() {
+        String route = optimizer.analyze("도착지: 가상도서관\n출발지: 예시마을\n오전 8시 출발. 빠른 경로를 알려줘.", 800).prompt();
+        assertTrue(route.contains("- 출발지: 예시마을") && route.contains("- 도착지: 가상도서관"), route);
+        assertTrue(route.contains("08:00") && !route.contains("퇴근"), route);
+        String other = optimizer.analyze("오후 2시에 시작하는 세션을 비용 기준으로 비교해줘.", 800).prompt();
+        assertFalse(other.contains("혼잡도") || other.contains("소요 시간"), other);
+        assertFalse(other.contains("비교 비교"), other);
+        assertTrue(other.contains("비용") && other.contains("오후 2시"), other);
+    }
+
+    @Test
     void extractsDirectRoutesAndKeepsExtraUserConstraints() {
         assertTrue(optimizer.analyze("가상업무단지에서 예시중앙역까지 빠른 경로를 추천해줘.", 800)
             .prompt().contains("- 도착지: 예시중앙역"));

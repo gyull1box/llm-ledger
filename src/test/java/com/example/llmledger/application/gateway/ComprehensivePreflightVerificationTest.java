@@ -30,6 +30,26 @@ class ComprehensivePreflightVerificationTest {
                 new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 75))))));
 
     @Test
+    void keepsDetailsOutsideTheRepeatedOperation() {
+        verify("클라이언트 연결이 종료되면 15분 동안 example@example.org로 알림이 3회 중복 발송됩니다. 원인을 알려주세요.", 800, quote -> {
+            assertContains(quote, "<EMAIL_1>", "15분", "3회", "알림");
+            assertNoFragments(quote, "example@example.org", "잔액", "환불", "원인 원인", "고려 사항: 원인을");
+        });
+    }
+
+    @Test
+    void usesTheReportedOperationCountAndAlternativesForDuplicateExecution() {
+        String event = "Spring Boot에서 클라이언트 연결이 종료되면 알림이 3회 중복 실행됩니다.";
+        String task = "Semaphore와 Mutex를 비교하고 원인과 해결 코드를 알려주세요.";
+        for (var input : List.of(event + " " + task, task + " " + event)) {
+            verify(input, 800, quote -> {
+                assertContains(quote, "알림", "3회", "Semaphore vs Mutex", "수정 코드 예시");
+                assertNoFragments(quote, "환불", "Redis", "잔액", "AtomicBoolean", "Lua Script", "실행됩니다");
+            });
+        }
+    }
+
+    @Test
     void separatesAnIncidentFromTheRequestedExplanationAndExample() {
         String input = "지금 우리가 쓰고 있는 레디스에서 캐시 스탬피드 현상이 발생해서 DB 부하가 너무 심하게 올라가고 있는데, 이걸 해결하기 위해서 퍼셉추얼이나 확률적 조기 만료(PER) 알고리즘을 적용하는 방법을 알기 쉽게 설명해 주고 자바 코드로도 예시를 하나만 보여줄 수 있을까요?";
         verify(input, 800, quote -> {

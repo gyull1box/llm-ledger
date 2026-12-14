@@ -50,8 +50,9 @@ final class RedisConnectionReview {
             .map(entry -> setting(entry.getKey(), entry.getValue())).toList());
         var result = new ArrayList<String>();
         String question = lines.getFirst();
-        String environment = question.contains("개발 환경") ? "개발" : question.contains("테스트 환경") ? "테스트" : "운영";
-        result.add(environment + " 환경의 Redis 커넥션 간헐적 끊김 해결");
+        var context = PreflightPolicy.rule("redis.environment").matcher(question);
+        String environment = context.find() ? context.group() + "의 " : "";
+        result.add(environment + "Redis 커넥션 간헐적 끊김 해결");
         if (!masked.isEmpty()) {
             String kind = masked.stream().anyMatch(token -> token.startsWith("<PASSWORD_"))
                 ? "접속 정보와 비밀번호" : "민감정보";
@@ -59,7 +60,7 @@ final class RedisConnectionReview {
         }
         result.add("* **설정 요약:** " + summary);
         var missing = POOL.stream().filter(key -> !settings.containsKey(key))
-            .map(key -> setting(key, key.equals("min-idle") ? "0" : "8")).toList();
+            .map(key -> setting(key, PreflightPolicy.text("redis.pool." + key))).toList();
         if (!missing.isEmpty()) {
             result.add("* **미입력 풀 설정 예시:** " + String.join(", ", missing) + " (실제 설정 확인 필요)");
         }

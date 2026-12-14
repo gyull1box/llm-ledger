@@ -112,9 +112,10 @@ class PromptAnalysisControllerTest {
             assertEquals(Id.OPT_3_ORIGINAL, quote.recommendedOptionId());
             var guides = quote.feedback().stream().filter(item -> item.type() == FeedbackType.GUIDE_EXAMPLE)
                 .map(PromptQuote.Feedback::message).toList();
-            for (var category : List.of("배경", "환경", "범위", "입출력", "예외 처리")) {
-                assertTrue(guides.stream().anyMatch(guide -> guide.startsWith(category + ": ")), guides.toString());
-            }
+            var expected = new java.util.ArrayList<>(List.of("배경", "환경", "범위", "입출력", "예외 처리"));
+            if (prompt.contains("Spring Boot") || prompt.contains("자바")) expected.remove("환경");
+            if (prompt.contains("배경:")) expected.remove("배경");
+            assertEquals(expected, guides.stream().map(line -> line.substring(0, line.indexOf(':'))).toList());
             assertFalse(guides.stream().anyMatch(guide -> guide.contains("첨부한 자료")));
             for (var option : quote.costComparison().options()) {
                 assertEquals(quote.costComparison().baselineOriginal(), option.estimate());
@@ -135,6 +136,54 @@ class PromptAnalysisControllerTest {
         var quote = meteredAnalysis(prompt, 800);
         assertFalse(types(quote).contains(FeedbackType.BROAD_REQUEST), quote.feedback().toString());
         assertTrue(types(quote).contains(FeedbackType.CONTEXT_REORDERED), quote.structuredOptimizedPrompt());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"출입증 발급 모듈을 추가하고 싶어요.", "자료 이관 스크립트 좀 작성해 줘.", "재고 알림 봇을 만들고 싶습니다."})
+    void asksOnlyAboutMissingInformationWithoutGuessingTheStack(String task) {
+        for (String prompt : List.of(task + "\n환경: Kotlin과 Ktor", "환경: Kotlin과 Ktor\n" + task)) {
+            var quote = meteredAnalysis(prompt, 800);
+            assertTrue(types(quote).contains(FeedbackType.BROAD_REQUEST), prompt);
+            var guides = quote.feedback().stream().filter(item -> item.type() == FeedbackType.GUIDE_EXAMPLE)
+                .map(PromptQuote.Feedback::message).toList();
+            assertTrue(guides.stream().anyMatch(line -> line.startsWith("입출력: ")));
+            assertFalse(guides.stream().anyMatch(line -> line.startsWith("환경: ") || line.contains("Java 25")));
+            var incomplete = meteredAnalysis(prompt + "\n" + String.join("\n", guides), 800);
+            assertTrue(types(incomplete).contains(FeedbackType.BROAD_REQUEST));
+            assertTrue(incomplete.costComparison().options().stream().allMatch(option -> option.savedCredits() == 0));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"사진 분류 모듈", "계약 조회 API", "자산 이관 스크립트"})
+    void preservesContextWhenTheTaskNameAndOrderChange(String subject) {
+        String task = subject + "을 만들고 싶어요.";
+        String condition = "입출력: 문서 번호를 받아 보유 여부를 반환해 주세요.";
+        String restriction = "예외 처리: 미등록 건은 404를 반환해 주세요.";
+        for (var prompt : List.of(task + "\n" + condition + "\n" + restriction, restriction + "\n" + condition + "\n" + task)) {
+            var quote = meteredAnalysis(prompt, 800);
+            String result = quote.structuredOptimizedPrompt();
+            assertTrue(result.contains("목적: " + subject + " 구현"), result);
+            assertTrue(result.contains("문서 번호") && result.contains("404") && result.contains("구현 코드"), result);
+            assertFalse(result.contains("싶어요") || result.contains("초안") || result.contains("로그인"), result);
+            assertEquals(1, result.split("404", -1).length - 1);
+            assertTrue(quote.feedback().stream().anyMatch(f -> f.type() == FeedbackType.CONTEXT_REORDERED
+                && f.message().contains("입출력") && f.message().contains("예외 처리")));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"회원 갱신 기능을 추가해 줘.", "계약 연장 모듈을 만들어 줘.", "CSV 내려받기 API를 구현해 줘."})
+    void separatesTheRequestedFeatureFromItsBehavior(String task) {
+        String behavior = "사용자가 버튼을 클릭하면 메일을 발송해 주세요.";
+        String subject = task.replaceFirst("[을를].*$", "");
+        for (String input : List.of(task + " " + behavior, behavior + " " + task)) {
+            var quote = meteredAnalysis(input, 800);
+            String result = quote.structuredOptimizedPrompt();
+            assertTrue(result.contains("- 목적: " + subject + " 구현"), result);
+            assertEquals(1, result.split("메일", -1).length - 1, result);
+            assertTrue(result.contains("구현 코드") && !result.contains("문제 현상:"), result);
+        }
     }
 
     @ParameterizedTest

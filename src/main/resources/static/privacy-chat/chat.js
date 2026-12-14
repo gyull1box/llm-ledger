@@ -74,7 +74,7 @@ function showGuidance(reason, feedback) {
       button.disabled = true;
       field.focus();
       field.setSelectionRange(field.value.length - example.textContent.length, field.value.length);
-      status.textContent = "예시를 추가했습니다. 선택된 내용을 실제 상황에 맞게 수정해 주세요.";
+      status.textContent = "항목을 추가했습니다. 선택한 부분을 실제 조건으로 바꿔 주세요.";
     });
     guideOptions.append(button);
   }
@@ -156,6 +156,8 @@ function clearReview() {
   pending = null;
   review.hidden = true;
   preview.textContent = "";
+  byId("review-basis").hidden = true;
+  byId("review-basis").textContent = "";
   byId("estimated-hold").hidden = true;
   renderCostComparison(null);
   approvalExpiry.hidden = true;
@@ -332,7 +334,6 @@ async function execute(request, approvalId, reviewOnly = false) {
         return;
       }
       const details = data.review;
-      byId("preview-title").textContent = details ? "마스킹한 최적화 프롬프트" : "최적화된 프롬프트";
       const maskedText = (data.maskedInput ?? details.maskedInput).messages.map((message) => message.content).join("\n\n");
       const quote = data.estimatedHoldCredits ?? pending?.quote;
       pending = { request, approvalId: details?.approvalId, maskedText, quote };
@@ -340,6 +341,13 @@ async function execute(request, approvalId, reviewOnly = false) {
         ? "마스킹 결과와 예상 최대 크레딧을 확인하세요."
         : "민감정보 감지 항목이 없습니다. 예상 최대 크레딧을 확인하세요.");
       const retained = data.feedback?.find((item) => item.type === "ALREADY_OPTIMIZED");
+      const changes = new Set(["BOILERPLATE_REMOVED", "REDUNDANCY_DETECTED", "CONTEXT_REORDERED", "MISSING_CONSTRAINTS"]);
+      const basis = byId("review-basis");
+      basis.textContent = (data.feedback ?? []).filter(item => changes.has(item.type)).map(item => item.message).join(" ");
+      basis.hidden = !basis.textContent;
+      byId("preview-title").textContent = retained
+        ? (details ? "민감정보를 가린 요청" : "검토한 요청")
+        : (details ? "민감정보를 가린 개선안" : "프롬프트 개선안");
       if (retained) status.textContent += " " + retained.message;
       const estimate = byId("estimated-hold");
       estimate.hidden = quote == null;

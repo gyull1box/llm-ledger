@@ -1,5 +1,8 @@
 package com.example.llmledger.domain.preflight;
 
+import static com.example.llmledger.domain.preflight.PreflightPolicy.rule;
+import static com.example.llmledger.domain.preflight.PreflightPolicy.text;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -8,87 +11,44 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 final class PromptDetails {
-    private static final String TECHNOLOGY = "Spring WebFlux|WebFlux|Spring Boot|Lua Script|AtomicBoolean|PostgreSQL|"
-        + "Testcontainers|WireMock|Resilience4j|Kubernetes|JavaScript|TypeScript|pgvector|Gradle|R2DBC|"
-        + "Redis(?: Cluster| Streams?)?|Kafka|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|JDBC|SQL";
-    private static final Pattern STACK = Pattern.compile("(?i)(?<![A-Za-z0-9_])(?:" + TECHNOLOGY + ")(?![A-Za-z0-9_])");
-    private static final String TARGET_WORD = "[A-Za-z][A-Za-z0-9_+-]*(?:\\.[A-Za-z0-9_+-]+)*";
-    private static final String TARGET = TARGET_WORD + "(?: " + TARGET_WORD + "){0,2}";
-    private static final String CHOOSE = "(?:써야|사용해야)\\s*할지";
-    private static final Pattern DIRECT_COMPARISON = Pattern.compile(
-        "(?i)(?<first>" + TARGET + ")\\s*(?:vs\\.?\\s+|[을를이가]?\\s*" + CHOOSE + "\\s*)(?<second>" + TARGET + ")");
-    private static final Pattern JOINED_COMPARISON = Pattern.compile(
-        "(?<first>" + TARGET + ")[와과]\\s*(?<second>" + TARGET + ")"
-            + "(?=\\s*(?:(?:간|사이)의?|[의을를])?\\s*(?:차이|비교|장단점|중(?:에서|에|\\s*어떤)|[을를이가]?\\s*" + CHOOSE + "))");
-    private static final Pattern APPROACH_COMPARISON = Pattern.compile(
-        "(?<first>" + TARGET + ")\\s*방식(?:이랑|과|와)\\s+(?<second>[A-Za-z0-9가-힣 ]{2,48}?)\\s*방식"
-            + "(?=의?\\s*(?:장단점|비교|차이|중에))");
-    private static final Pattern COMPARISON_USE = Pattern.compile(
-        "중(?:에서|에)\\s+(?<use>[^.!?\\r\\n]{2,80}?)(?:으?로)\\s+어떤\\s*(?:걸|것을|게)");
-    private static final Pattern COMPARISON_CRITERIA = Pattern.compile(
-        "(?:^|[,，]\\s*|(?:좋을지|나을지)\\s+)(?<criteria>[^.!?\\r\\n]{2,60}?)\\s*"
-            + "(?:관점에서|기준으로)\\s*(?:비교|장단점|차이)");
-    private static final Pattern ARCHITECTURE_REQUEST = Pattern.compile("설계|아키텍처|코드\\s*작성|구현|패턴");
-    private static final Pattern DESIGN_WITH_DELIVERABLE = Pattern.compile(
-        "(?<context>.+?)[을를]\\s*(?:보장|확보|유지)하기\\s*위한\\s+(?<design>.+?)\\s+아키텍처를?\\s*설계"
-            + "\\s*(?:와|및|하고)\\s*(?<deliverable>.+?)[을를]?");
-    private static final Pattern AUTHORING_ENDING = Pattern.compile("(?:\\s+(?:상세히|자세히|상세하게))?\\s*작성$");
-    private static final Pattern REQUIRED_ENDING = Pattern.compile("\\s*하는\\s*것이\\s*필수(?:예요|입니다)$");
-    private static final Pattern INCLUDE_ENDING = Pattern.compile("\\s*꼭\\s*넣어야\\s*해(?:요)?$");
-    private static final String ARCHITECTURE_PURPOSE = "아키텍처 설계 및 구현 코드 작성";
-    static final String ARCHITECTURE_FORMAT = "구성: 아키텍처 설계 근거 → 컴포넌트와 처리 흐름 → 구현 코드";
-    private static final Pattern REQUIRED =
-        Pattern.compile("꼭\\s*넣어야|필수|반드시|영업일|제외|금지|유지|해야\\s*(?:해|합|돼|됩)");
-    private static final Pattern CONDITION = Pattern.compile("하면|할\\s*때|으면|기면|되면|해서|돼서|되어|인데|경우|시점|[가-힣]리면");
-    private static final Pattern SYMPTOM = Pattern.compile("실패|오류|지연|장애|누락|중단|발생|끊김|에러|급증|증가|급감|감소|초과|과부하|정지|중복");
-    private static final Pattern DEBUG_REQUEST = Pattern.compile(
-        "^원인(?:과|이랑|\\s*및)\\s*(?:개선|해결|수정|조치)\\s*(?:방안|방법|코드)[을를]?$");
-    private static final Pattern CONNECTOR = Pattern.compile("^(?:(?:지금|근데|아\\s*그리고|방금)[,，]?\\s+)+");
-    private static final Pattern REQUEST_ENDING = Pattern.compile(
-        "\\s*(?:좀\\s*)?(?:(?:알려|만들어)\\s*(?:줘(?:요)?|주세요)|써\\s*주세요|추천해\\s*(?:줘(?:요)?|주세요)"
-            + "|부탁\\s*(?:드릴게요|드려요|드립니다)|해\\s*(?:줘(?:요)?|주세요))[.!?。！？]*$");
-    private static final Pattern OUTPUT_DIRECTIVE = Pattern.compile(
-        "(?<![가-힣A-Za-z0-9])(?:표|테이블|리스트|불릿|목록|코드|JSON|CSV|마크다운)(?:\\s*형식)?(?:으?로|만)\\s*"
-            + "(?:(?:깔끔하게|간결하게)\\s+)?(?:정리|요약|출력|작성|제공|응답)해\\s*"
-            + "(?:줘(?:요)?|주세요)[.!?。！？]*$", Pattern.CASE_INSENSITIVE);
-    private static final Pattern WORRY_ENDING = Pattern.compile("(?:까|(?<=(?:충돌|누락|실패|장애|지연))[이가])?"
-        + "\\s*걱정(?:이에요|입니다|돼요)[.!?。！？]*$");
-    private static final Pattern ACTION_PARTICLE = Pattern.compile("(?<action>포함|반영|추가|제외|검토)[을를]$");
-    private static final Pattern CLAUSES = Pattern.compile("[,，]\\s*|(?<=(?:인데|해서|돼서|하면|으면|할 때))\\s+");
-    private static final Pattern PURPOSE_TAIL = Pattern.compile("의?\\s+(?:요약|정리|추천|작성|분석|원인[을이]?)$");
-    private static final Pattern SLOT_LABEL = Pattern.compile("^[가-힣 ]{1,12}:\\s*");
-    private static final Pattern INCORRECT_SAVINGS = Pattern.compile(
-        "(크레딧|비용|요금).{0,32}(?:늘었|증가|올랐|높아).{0,32}절감.{0,20}(?:표현|표시|표출|나오|보이)");
-    private static final Pattern REQUESTED_FIELDS = Pattern.compile(
-        "(?:추가\\s*)?정보가\\s*필요한\\s*(?:경우[는에]?|때[는]?)\\s*"
-            + "(?<fields>[가-힣A-Za-z0-9 ,，]{1,100}?)\\s*(?:등등?|[을를]\\s*(?:요청|안내|표시))");
-    private static final Pattern DEFER_OPTIMIZATION = Pattern.compile("최적화\\s*(?:하지\\s*(?:않|말)|보류|금지|생략)");
-    private static final Pattern AUXILIARY_REQUEST = Pattern.compile("(?:포함|반영|추가|제외)$");
-    private static final Pattern STATUS_ERROR = Pattern.compile("(?<!\\d)(?:HTTP\\s*)?[45]\\d{2}\\s*(?:오류|에러)");
-    private static final Pattern DEBUG_STEPS = Pattern.compile(
-        "^원인(?:과|이랑|\\s*및)\\s*((?:확인|점검|진단|해결|조치|재현)\\s*(?:순서|절차|방법))[을를]?$");
-    private static final Pattern REPEATED_ERROR = Pattern.compile(
-        "(?<event>.{1,60}?)하자마자\\s+(?<service>.{1,60}?)(?:\\s*쪽)?에서\\s+(?:자꾸|계속|반복적으로)\\s*"
-            + "(?<error>에러|오류)(?:가)?\\s*(?:나고|발생하고)\\s+(?<impact>.+?)(?:하는데|합니다|해요)?");
-    private static final Pattern REFUND_PROBLEM = Pattern.compile(
-        "환불.{0,24}(?:두\\s*번|2\\s*회|중복).{0,12}(?:실행|처리)|(?:두\\s*번|2\\s*회|중복).{0,12}환불");
-    private static final Pattern TWICE = Pattern.compile("두\\s*번|2\\s*회");
-    private static final Pattern DISCONNECTED_CLIENT = Pattern.compile(
-        "클라이언트.{0,30}(?:창을?\\s*닫|연결.{0,8}(?:종료|끊)|연결\\s*해제|끊길\\s*때)");
-    private static final Pattern NPE = Pattern.compile("\\b(?:NPE|NullPointerException)\\b");
-    private static final Pattern REDIS_CLIENT = Pattern.compile("(?i)\\b(?:redisTemplate|reactiveRedisTemplate|redis)\\s*\\.");
-    private static final Pattern JAVA_FENCE = Pattern.compile("^\\h*`{3,}java\\h*(?:\\R|(?:\\\\r)?\\\\n)", Pattern.CASE_INSENSITIVE);
-    private static final Pattern INCREASED_BALANCE = Pattern.compile("돈이\\s*늘어|잔액.{0,10}(?:증가|늘어)");
-    private static final Pattern REFUND_REPORT = Pattern.compile(
-        "Spring WebFlux(?:로)? SSE 스트리밍 (?:중|짰는데) 클라이언트가 브라우저 창을? 닫으면 "
-            + "(?<sporadic>간헐적으로 )?Redis 잔액 환불이 (?:두 번|2회) 실행(?:돼서|되어) "
-            + "(?:마이너스 잔액이 아니라 오히려 )?(?:돈|잔액)이 (?:늘어나요|증가합니다)");
-    private static final Pattern REFUND_REMEDIES = Pattern.compile(
-        "AtomicBoolean(?: 써야 할지 Lua Script에서 막아야 할지|과 Lua Script를 비교하고) 원인(?:이랑|과) 해결 코드를?");
-    static final String REFUND_FOCUS = "불필요한 서론 없이 기술적 근본 원인과 해결 코드 중심으로 간결하게 제시";
-    static final String REFUND_FORMAT =
-        "1) 중복 실행 발생 원인 요약 → 2) AtomicBoolean vs Lua Script 트레이드오프 비교 → 3) 수정 코드 예시 순으로 작성";
 
+    static final Pattern STACK = rule("detail.stack");
+
+    private static final Pattern DIRECT_COMPARISON = rule("detail.direct-comparison");
+    private static final Pattern JOINED_COMPARISON = rule("detail.joined-comparison");
+    private static final Pattern APPROACH_COMPARISON = rule("detail.approach-comparison");
+    private static final Pattern COMPARISON_USE = rule("detail.comparison-use");
+    private static final Pattern COMPARISON_CRITERIA = rule("detail.comparison-criteria");
+    private static final Pattern ARCHITECTURE_REQUEST = rule("detail.architecture-request");
+    private static final Pattern DESIGN_WITH_DELIVERABLE = rule("detail.design-with-deliverable");
+    private static final Pattern AUTHORING_ENDING = rule("detail.authoring-ending");
+    private static final Pattern REQUIRED_ENDING = rule("detail.required-ending");
+    private static final Pattern INCLUDE_ENDING = rule("detail.include-ending");
+    private static final String ARCHITECTURE_PURPOSE = text("detail.architecture-purpose");
+    static final String ARCHITECTURE_FORMAT = "구성: 아키텍처 설계 근거 → 컴포넌트와 처리 흐름 → 구현 코드";
+    private static final Pattern REQUIRED = rule("detail.required");
+    private static final Pattern CONDITION = rule("detail.condition");
+    private static final Pattern SYMPTOM = rule("detail.symptom");
+    private static final Pattern DEBUG_REQUEST = rule("detail.debug-request");
+    private static final Pattern CONNECTOR = rule("detail.connector");
+    private static final Pattern REQUEST_ENDING = rule("detail.request-ending");
+    private static final Pattern OUTPUT_DIRECTIVE = rule("detail.output-directive");
+    private static final Pattern WORRY_ENDING = rule("detail.worry-ending");
+    private static final Pattern ACTION_PARTICLE = rule("detail.action-particle");
+    private static final Pattern CLAUSES = rule("detail.clauses");
+    private static final Pattern PURPOSE_TAIL = rule("detail.purpose-tail");
+    private static final Pattern SLOT_LABEL = rule("detail.slot-label");
+    private static final Pattern INCORRECT_SAVINGS = rule("detail.incorrect-savings");
+    private static final Pattern REQUESTED_FIELDS = rule("detail.requested-fields");
+    private static final Pattern DEFER_OPTIMIZATION = rule("detail.defer-optimization");
+    private static final Pattern AUXILIARY_REQUEST = rule("detail.auxiliary-request");
+    private static final Pattern STATUS_ERROR = rule("detail.status-error");
+    private static final Pattern DEBUG_STEPS = rule("detail.debug-steps");
+    private static final Pattern REPEATED_ERROR = rule("detail.repeated-error");
+    static final Pattern DISCONNECTED_CLIENT = rule("detail.disconnected-client");
+    private static final Pattern NPE = rule("detail.npe");
+    private static final Pattern REDIS_CLIENT = rule("detail.redis-client");
+    private static final Pattern JAVA_FENCE = rule("detail.java-fence");
     private PromptDetails() {}
 
     static boolean misreportedCost(String text) {
@@ -114,7 +74,7 @@ final class PromptDetails {
 
     static Details extract(String text, List<String> goals, List<String> sentences, String intentTitle,
                            boolean architectureRequest, List<String> codeBlocks) {
-        var notice = "초안 작성".equals(intentTitle) && codeBlocks.isEmpty()
+        var notice = text("intent.draft").equals(intentTitle) && codeBlocks.isEmpty()
             ? ServiceInterruptionNotice.extract(sentences) : null;
         var constraints = new ArrayList<String>();
         var represented = new ArrayList<String>();
@@ -124,7 +84,7 @@ final class PromptDetails {
         }
         // Resolve choice and criteria clauses before interpreting conditional endings as symptoms.
         ComparisonQuestion decision = null;
-        if ("비교 및 추천".equals(intentTitle)) {
+        if (text("intent.decision").equals(intentTitle)) {
             for (String sentence : sentences) {
                 var choice = ComparisonQuestion.parse(sentence);
                 if (choice.isPresent()) {
@@ -165,10 +125,11 @@ final class PromptDetails {
         var comparisons = comparisonPatterns()
             .flatMap(pattern -> pattern.matcher(remaining).results())
             .map(match -> match.group("first") + " vs " + match.group("second").strip()).distinct().toList();
-        boolean refundGuide = !architectureRequest && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))
-            && comparisons.contains("AtomicBoolean vs Lua Script") && sentences.stream().map(PromptDetails::cleanClause)
-                .anyMatch(sentence -> DISCONNECTED_CLIENT.matcher(sentence).find() && REFUND_PROBLEM.matcher(sentence).find()
-                    && INCREASED_BALANCE.matcher(sentence).find());
+        var operation = architectureRequest ? java.util.Optional.<RepeatedOperation>empty()
+            : sentences.stream().map(RepeatedOperation::extract).flatMap(java.util.Optional::stream).findFirst();
+        String alternatives = operation.isPresent() && !comparisons.isEmpty() && rule("repeat.code").matcher(text).find()
+            ? String.join(", ", comparisons) : "";
+        boolean compareWithCode = !alternatives.isEmpty();
         var architecture = architectureRequest ? architecture(sentences) : null;
         if (architecture != null) {
             constraints.add("필수 포함 내용: " + architecture.requirement());
@@ -177,7 +138,6 @@ final class PromptDetails {
             }
             represented.add(architecture.source());
         }
-        boolean refundIncident = false;
         String incidentPurpose = null;
         var conditions = new LinkedHashSet<String>();
         boolean costIssue = misreportedCost(text);
@@ -196,7 +156,7 @@ final class PromptDetails {
                 continue;
             }
             var explanation = RequestClauses.explanation(sentence);
-            if (explanation.isPresent() && !architectureRequest && decision == null && !refundGuide) {
+            if (explanation.isPresent() && !architectureRequest && decision == null && !compareWithCode) {
                 if (incidentPurpose == null) {
                     incidentPurpose = explanation.get().purpose();
                 } else {
@@ -272,21 +232,15 @@ final class PromptDetails {
                 represented.add(sentence);
                 continue;
             }
-            if (DISCONNECTED_CLIENT.matcher(content).find() && REFUND_PROBLEM.matcher(content).find()) {
-                refundIncident = true;
-                if (refundGuide && INCREASED_BALANCE.matcher(content).find()) {
-                    String count = TWICE.matcher(content).find() ? "2회 " : "";
-                    conditions.add("문제 현상: 클라이언트 강제 종료 시 환불 로직 " + count + "중복 실행으로 인한 잔액 정합성 오류");
-                    var report = REFUND_REPORT.matcher(content);
-                    if (report.matches()) {
-                        String frequency = report.group("sporadic") == null ? "" : "간헐적으로 ";
-                        conditions.add("발생 조건: 브라우저 창을 닫으면 " + frequency + "발생");
-                        represented.add(sentence);
-                    }
-                } else {
-                    String effect = INCREASED_BALANCE.matcher(content).find() ? "으로 인한 잔액 증가" : "";
-                    conditions.add("문제 현상: 클라이언트 연결 종료 시 환불 로직 중복 실행" + effect);
-                }
+            if (operation.isPresent() && operation.get().source().equals(sentence)) {
+                var event = operation.get();
+                conditions.addAll(event.conditions());
+                represented.add(sentence);
+                continue;
+            }
+            if (compareWithCode && hasNamedComparison(sentence) && rule("repeat.code").matcher(sentence).find()
+                    && !rule("repeat.extra").matcher(sentence).find()) {
+                represented.add(sentence);
                 continue;
             }
             String topic = requirement(sentence);
@@ -302,8 +256,7 @@ final class PromptDetails {
         constraints.addAll(conditions);
 
         for (String comparison : comparisons) {
-            String description = refundGuide && comparison.equals("AtomicBoolean vs Lua Script")
-                ? "애플리케이션 레벨(AtomicBoolean 상태 가드) vs Redis 레벨(Lua Script 멱등성 제어)" : comparison;
+            String description = compareWithCode ? RepeatedOperation.describe(comparison, stack) : comparison;
             constraints.add("비교 검토 대상: " + description);
         }
 
@@ -314,7 +267,7 @@ final class PromptDetails {
                 var criteria = COMPARISON_CRITERIA.matcher(sentence);
                 if (criteria.find()) {
                     constraints.add("비교 기준: " + criteria.group("criteria").strip());
-                    if (use.find() && intentTitle.equals("비교 및 추천") && hasNamedComparison(sentence)) {
+                    if (use.find() && intentTitle.equals(text("intent.decision")) && hasNamedComparison(sentence)) {
                         purpose = use.group("use").strip() + " 비교 및 추천";
                         represented.add(sentence);
                     }
@@ -325,16 +278,12 @@ final class PromptDetails {
             purpose = notice.purpose();
         } else if (architecture != null) {
             purpose = architecture.purpose();
-        } else if (refundGuide) {
-            purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 중복 환불(이중 적립) 버그 " + intentTitle;
-            sentences.stream().filter(sentence -> REFUND_REMEDIES.matcher(cleanClause(sentence)).matches())
-                .forEach(represented::add);
-        } else if (refundIncident && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))) {
-            purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 Redis 잔액 중복 환불 " + intentTitle;
+        } else if (operation.isPresent()) {
+            purpose = operation.get().purpose(intentTitle);
         } else if (incidentPurpose != null) {
             purpose = incidentPurpose;
         }
-        if (("초안 작성".equals(intentTitle) || "핵심 요약".equals(intentTitle) || "구현".equals(intentTitle))
+        if ((text("intent.draft").equals(intentTitle) || text("intent.summary").equals(intentTitle) || text("intent.implementation").equals(intentTitle))
                 && purpose.endsWith(" " + intentTitle)) {
             String subject = purpose.substring(0, purpose.length() - intentTitle.length() - 1)
                 .replaceFirst("[을를]$", "").strip();
@@ -347,7 +296,12 @@ final class PromptDetails {
                 }
             }
         }
-        return new Details(purpose, List.copyOf(constraints), List.copyOf(represented), refundGuide);
+        String firstWord = intentTitle.split(" ", 2)[0];
+        String overlap = firstWord + " " + intentTitle;
+        if (purpose.equals(overlap) || purpose.endsWith(" " + overlap)) {
+            purpose = purpose.substring(0, purpose.length() - overlap.length()) + intentTitle;
+        }
+        return new Details(purpose, List.copyOf(constraints), List.copyOf(represented), alternatives);
     }
 
     private static boolean isStandaloneComparison(String content) {
@@ -432,6 +386,8 @@ final class PromptDetails {
         return content.replaceFirst("[.!?。！？]+$", "").strip();
     }
 
-    record Details(String purpose, List<String> constraints, List<String> represented, boolean refundGuide) {}
+    record Details(String purpose, List<String> constraints, List<String> represented, String alternatives) {
+        boolean compareWithCode() { return !alternatives.isEmpty(); }
+    }
     private record Architecture(String purpose, String requirement, String source) {}
 }
