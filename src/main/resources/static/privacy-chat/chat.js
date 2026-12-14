@@ -89,11 +89,10 @@ async function showSettlement(request) {
 function updateControls() {
   const draftLocked = busy || pending !== null;
   for (const field of fields) {
-    field.disabled = draftLocked;
+    field.disabled = busy;
   }
   byId("send").disabled = draftLocked;
   byId("load-example").disabled = draftLocked;
-  byId("load-cost-example").disabled = draftLocked;
   for (const id of ["edit-masked", "edit", "cancel"]) {
     byId(id).disabled = busy;
   }
@@ -339,11 +338,6 @@ byId("load-example").addEventListener("click", () => {
   byId("prompt").focus();
 });
 
-byId("load-cost-example").addEventListener("click", () => {
-  byId("prompt").value = "신규 고객 온보딩 회의 결과를 요약해줘. 다음 주 QA 일정과 담당자 인수인계 내용을 포함해줘. 요약은 3개 항목 이내로 정리해줘.";
-  byId("prompt").focus();
-});
-
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   if (busy || pending) return;
@@ -400,4 +394,5 @@ byId("edit-masked").addEventListener("click", () => {
   returnToDraft("선택한 내용을 편집창에 넣었습니다. 메시지를 확인한 뒤 다시 보내세요.", preview.textContent);
 });
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
-byId("cancel").addEventListener("click", () => returnToDraft("모델 호출을 취소했습니다."));
+byId("cancel").addEventListener("click", () => returnToDraft("요청 검토를 취소했습니다."));
+byId("prompt").addEventListener("input", () => returnToDraft("메시지가 변경되어 이전 검토를 취소했습니다. 다시 검토해 주세요."));
