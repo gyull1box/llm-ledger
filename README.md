@@ -80,28 +80,28 @@ sequenceDiagram
 
 ```json
 {
-  "quoteId": "80e19fc2-dab0-495f-b010-d4422ef8ee5e",
+  "quoteId": "81735f1f-98c0-43bc-8ba1-54091a99bbc6",
   "originalMaxTokens": 800,
-  "optimizedMaxTokens": 640,
+  "optimizedMaxTokens": 400,
   "complexity": "MEDIUM",
   "recommendedOptionId": "OPT_2_PROMPT_ONLY",
   "costComparison": {
-    "baselineOriginal": { "inputTokens": 98, "outputTokens": 800, "totalEstimatedCredits": 8245000 },
+    "baselineOriginal": { "inputTokens": 97, "outputTokens": 800, "totalEstimatedCredits": 8242500 },
     "options": [
       { "optionId": "OPT_1_MODEL_AND_PROMPT", "selectable": false, "estimate": null },
       {
         "optionId": "OPT_2_PROMPT_ONLY",
         "selectable": true,
-        "estimate": { "inputTokens": 288, "outputTokens": 640, "totalEstimatedCredits": 7120000 },
-        "savedCredits": 1125000,
-        "savingRate": "13.6%"
+        "estimate": { "inputTokens": 247, "outputTokens": 400, "totalEstimatedCredits": 4617500 },
+        "savedCredits": 3625000,
+        "savingRate": "44.0%"
       }
     ]
   }
 }
 ```
 
-이 요청은 입력이 98에서 288토큰으로 늘고 출력 상한은 800에서 640으로 줄었다. 두 수의 합은 898에서 928토큰으로 늘었다. `gpt-4o` 예시 단가에서 출력 토큰이 더 비싸므로 비교 견적은 8,245,000에서 7,120,000크레딧으로 낮아졌다. 시연 화면의 **예상 최대 크레딧**은 `gateway` 실행 경로의 별도 예약액이다. 확정 청구액은 실행 뒤 원장에서 조회한다.
+이 요청은 문의처를 `<PHONE_1>`로 마스킹하고 `PII_MASKED_WARNING`을 반환한다. 검토 결과는 목적을 한 줄로 정리하고 작업 시간, 중단 사유, 문의처, 말투를 별도 조건으로 배치한다. 입력은 97에서 247토큰으로 늘었고 출력 상한은 800에서 400으로 줄었다. `gpt-4o` 예시 단가를 적용한 견적은 8,242,500에서 4,617,500크레딧으로 낮아졌다. 시연 화면의 **예상 최대 크레딧**은 `gateway` 실행 경로의 별도 예약액이다. 확정 청구액은 실행 뒤 원장에서 조회한다.
 
 ### 검토, 실행, 정산 조회
 
@@ -185,7 +185,7 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 | --- | --- |
 | `GatewayContainersTest` | 동시 선홀딩, SSE 중단 환불, 유령 홀딩·체크포인트 회수, ACK 경계, 소유자별 원장 조회와 사용량, 대사 보호, 폴백, 캐시 적중, PII 청크 복원, 아웃박스·DLQ 장애 복구와 중복 차감 방지. |
 | `StreamingSettlementTest` | 전달한 출력만 정산, 예약 응답 전 취소, 완료·실패 정산, ACK 스냅샷과 취소 경합. |
-| `PromptAnalysisControllerTest` | 사용자별 유사 이력과 견적 저장, 마스킹, 모델별 비교 비용, 여섯 초단문의 비용 상한, 작은 출력 상한에서의 원본 유지. |
+| `PromptAnalysisControllerTest` | 사용자별 유사 이력과 견적 저장, 공지문 대표번호 마스킹과 조건 분리, 모델별 비교 비용, 여섯 초단문의 비용 상한, 작은 출력 상한에서의 원본 유지. |
 | `PromptOptimizerGeneralizationTest` | NPE 코드 원문, 조건·의도 보존, 비용 역전 차단, 명확한 단문 패스스루, README 실측 규칙과 기본 WebFlux 예시의 구조화. |
 | `ComprehensivePreflightVerificationTest` | 정산 조회, 배포 체크리스트, 환불 안내 초안, NPE 분석, 락 비교, 고복잡도 설계, 기존 헤더 보존의 7가지 시나리오와 비용 폴백. |
 | `PromptOptimizerTest` | 경로 추천의 장소·시간 조건과 명시한 출력 형식의 보존. |
@@ -198,7 +198,7 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 | `ModelPricingRegistryTest`, `OptimizationDecisionTest` | 모델 단가, 캐시 할인, 정수 범위와 승인 상태. |
 | `SettlementQueueAlertsTest` | 아웃박스·DLQ 경보 임계치, 관측 실패와 복구. |
 
-최신 검증에서 Gradle 테스트 93건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
+최신 검증에서 Gradle 테스트 95건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
 
 <details>
 <summary>선택 검증 및 연동</summary>

@@ -150,6 +150,31 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
+    void masksTheServiceNumberAndPlacesEachInterruptionNoticeDetailOnce() {
+        String prompt = "오늘 새벽 2시부터 4시까지 DB 인덱스 재구성 작업 때문에 결제 서비스가 일시 중단됩니다. "
+            + "고객센터 문의 폭주하지 않게 앱 공지사항 문구 정중하게 작성해 주세요. 문의처는 1588-0000 입니다.";
+        var quote = meteredAnalysis(prompt, 800);
+
+        assertEquals(prompt.replace("1588-0000", "<PHONE_1>"), quote.maskedPromptPreview());
+        assertTrue(types(quote).contains(FeedbackType.PII_MASKED_WARNING));
+        assertEquals("""
+            ### 1. 목적 및 대상
+            - 목적: 결제 서비스 일시 중단 안내 앱 공지사항 초안 작성
+
+            ### 2. 핵심 제약사항 (필수 반영)
+            - 작업 시간: 오늘 새벽 2시부터 4시까지
+            - 중단 사유: DB 인덱스 재구성 작업
+            - 문의처: <PHONE_1>
+            - 말투: 정중하게 작성
+            - 안내 목표: 고객센터 문의 폭주 방지
+            - 답변 범위: 불필요한 서론 없이 핵심 결론만 간결하게 제시""",
+            quote.structuredOptimizedPrompt().split("\n\n### 3\\. 출력 형식", 2)[0]);
+        assertFalse(quote.structuredOptimizedPrompt().contains("1588-0000"));
+        assertFalse(quote.structuredOptimizedPrompt().contains("- 배경:"));
+        assertEquals(1, quote.structuredOptimizedPrompt().split("<PHONE_1>", -1).length - 1);
+    }
+
+    @Test
     void returnsBaselineAndBothOptimizationCostsInTheAnalysisResponse() {
         String prompt = "신규 고객 온보딩 회의 결과를 요약해줘. 다음 주 QA 일정과 담당자 인수인계 내용을 포함해줘. "
             + "요약은 3개 항목 이내로 정리해줘.";

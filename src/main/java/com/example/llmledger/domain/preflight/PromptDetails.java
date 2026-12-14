@@ -73,7 +73,14 @@ final class PromptDetails {
 
     static Details extract(String text, List<String> goals, List<String> sentences, String intentTitle,
                            boolean architectureRequest, List<String> codeBlocks) {
+        var notice = "초안 작성".equals(intentTitle) && codeBlocks.isEmpty()
+            ? ServiceInterruptionNotice.extract(sentences) : null;
         var constraints = new ArrayList<String>();
+        var represented = new ArrayList<String>();
+        if (notice != null) {
+            constraints.addAll(notice.constraints());
+            represented.addAll(notice.represented());
+        }
         var stack = new LinkedHashSet<>(STACK.matcher(text).results().map(MatchResult::group).toList());
         if (codeBlocks.stream().anyMatch(block -> REDIS_CLIENT.matcher(block).find())) {
             stack.add("Redis");
@@ -93,7 +100,6 @@ final class PromptDetails {
             && comparisons.contains("AtomicBoolean vs Lua Script") && sentences.stream().map(PromptDetails::cleanClause)
                 .anyMatch(sentence -> DISCONNECTED_CLIENT.matcher(sentence).find() && REFUND_PROBLEM.matcher(sentence).find()
                     && INCREASED_BALANCE.matcher(sentence).find());
-        var represented = new ArrayList<String>();
         var architecture = architectureRequest ? architecture(sentences) : null;
         if (architecture != null) {
             constraints.add("필수 포함 내용: " + architecture.requirement());
@@ -158,7 +164,9 @@ final class PromptDetails {
         }
 
         String purpose = compactPurpose(goals, sentences, intentTitle);
-        if (architecture != null) {
+        if (notice != null) {
+            purpose = notice.purpose();
+        } else if (architecture != null) {
             purpose = architecture.purpose();
         } else if (refundGuide) {
             purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 중복 환불(이중 적립) 버그 " + intentTitle;

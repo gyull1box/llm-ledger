@@ -345,7 +345,7 @@ public final class PromptRules {
                 if (output.find()) {
                     slots.get(Slot.GOAL).add("출력 요청: " + output.group("output"));
                 } else if (!details.purpose().contains(subject)) {
-                    slots.get(Slot.GOAL).add("배경: " + (topic.equals(goal.replaceFirst("[.!?。！？]+$", "")) ? goal : topic));
+                    conditions.add("고려 사항: " + (topic.equals(goal.replaceFirst("[.!?。！？]+$", "")) ? goal : topic));
                 }
             }
             boolean concise = !hasExplicitDetail(cleaned);

@@ -10,6 +10,19 @@ import reactor.test.StepVerifier;
 
 class PiiMaskingSessionTest {
     @Test
+    void masksKoreanServiceAndLandlineNumbersAndRestoresSplitPhoneTokens() {
+        String input = "문의처 1588-0000, 1644-0000, 1899-0000. 유선 02-123-4567, 031-2345-6789, 휴대폰 011-234-5678. "
+            + "계좌 123-45-678901, 일시 2026-12-14.";
+        StepVerifier.create(PiiGuardService.protect(ChatInput.text(input), true, (masked, cache) -> {
+            assertTrue(!cache);
+            assertEquals("문의처 <PHONE_1>, <PHONE_2>, <PHONE_3>. 유선 <PHONE_4>, <PHONE_5>, 휴대폰 <PHONE_6>. "
+                + "계좌 <ACCOUNT_1>, 일시 2026-12-14.", masked.messages().getFirst().content());
+            return Flux.just("<PH", "ONE_1> / <PHO", "NE_4> / <PHON", "E_5>");
+        })).expectNext("1588-0000 / ", "02-123-4567 / ", "031-2345-6789")
+            .expectComplete().verify(Duration.ofSeconds(5));
+    }
+
+    @Test
     void masksVehiclesAndAnInlineCustomerCompanyWithSafeChunkRestoration() {
         String input = "고객사명: 가상정산, 차량번호 34가3440의 내역과 123허4567인 건, "
             + "<CAR_NUMBER_1>, 주문코드 A34가3440B, 3402020원";
