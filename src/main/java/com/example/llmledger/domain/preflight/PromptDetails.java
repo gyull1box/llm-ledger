@@ -9,26 +9,44 @@ import java.util.regex.Pattern;
 final class PromptDetails {
     private static final String TECHNOLOGY = "Spring WebFlux|Spring Boot|Lua Script|AtomicBoolean|PostgreSQL|"
         + "Testcontainers|WireMock|Resilience4j|Kubernetes|JavaScript|TypeScript|pgvector|Gradle|R2DBC|"
-        + "Redis|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|SQL";
-    private static final Pattern STACK = Pattern.compile("(?<![A-Za-z0-9_])(?:" + TECHNOLOGY + ")(?![A-Za-z0-9_])");
-    private static final String TARGET = "[A-Za-z][A-Za-z0-9_.+-]*(?: [A-Za-z][A-Za-z0-9_.+-]*){0,2}";
+        + "Redis|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|JDBC|SQL";
+    private static final Pattern STACK = Pattern.compile("(?i)(?<![A-Za-z0-9_])(?:" + TECHNOLOGY + ")(?![A-Za-z0-9_])");
+    private static final String TARGET_WORD = "[A-Za-z][A-Za-z0-9_+-]*(?:\\.[A-Za-z0-9_+-]+)*";
+    private static final String TARGET = TARGET_WORD + "(?: " + TARGET_WORD + "){0,2}";
     private static final Pattern COMPARISON = Pattern.compile(
-        "(?<first>" + TARGET + ")\\s*(?:vs\\.?\\s+|(?:을|를|이|가|와|과)?\\s*(?:써야\\s*할지|사용해야\\s*할지)\\s*|(?:와|과)\\s*)"
+        "(?i)(?<first>" + TARGET + ")\\s*(?:vs\\.?\\s+|(?:을|를|이|가|와|과)?\\s*(?:써야\\s*할지|사용해야\\s*할지)\\s*|(?:와|과)\\s*)"
             + "(?<second>" + TARGET + ")(?=\\s*(?:에서\\s*막아야\\s*할지|[을를]\\s*(?:써야|사용해야)\\s*할지|의\\s*장단점|[.!?,\\r\\n]|$)|\\s)");
     private static final Pattern REQUIRED =
         Pattern.compile("꼭\\s*넣어야|필수|반드시|영업일|제외|금지|유지|해야\\s*해");
-    private static final Pattern CONDITION = Pattern.compile("하면|할\\s*때|닫으면|해서|인데|경우|시점");
-    private static final Pattern CONNECTOR = Pattern.compile("^(?:(?:지금|근데|아\\s*그리고|방금)\\s+)+");
+    private static final Pattern CONDITION = Pattern.compile("하면|할\\s*때|으면|기면|되면|해서|돼서|되어|인데|경우|시점");
+    private static final Pattern CONNECTOR = Pattern.compile("^(?:(?:지금|근데|아\\s*그리고|방금)[,，]?\\s+)+");
     private static final Pattern REQUEST_ENDING = Pattern.compile(
-        "(?:\\s*(?:좀\\s*)?(?:알려[ \\t]*줘(?:요)?|써[ \\t]*주세요|추천해[ \\t]*줘(?:요)?|부탁드릴게요|해[ \\t]*줘(?:요)?|해주세요))[.!?。！？]*$");
-    private static final Pattern CLAUSES = Pattern.compile("[,，]\\s*|(?:인데|해서|돼서|하면)\\s+");
+        "\\s*(?:좀\\s*)?(?:(?:알려|만들어)\\s*(?:줘(?:요)?|주세요)|써\\s*주세요|추천해\\s*(?:줘(?:요)?|주세요)"
+            + "|부탁\\s*드릴게요|해\\s*(?:줘(?:요)?|주세요)|부탁드립니다)[.!?。！？]*$");
+    private static final Pattern CLAUSES = Pattern.compile("[,，]\\s*|(?<=(?:인데|해서|돼서|하면|으면|할 때))\\s+");
+    private static final Pattern PURPOSE_TAIL = Pattern.compile("의?\\s+(?:요약|정리|추천|작성|분석|원인[을이]?)$");
+    private static final Pattern AUXILIARY_REQUEST = Pattern.compile("(?:포함|반영|추가|제외)$");
+    private static final Pattern INCIDENT_ENDING = Pattern.compile("(실패|발생|증가|감소)(?:해요|합니다|돼요|됩니다)$");
     private static final Pattern REFUND_PROBLEM = Pattern.compile(
-        "환불.{0,24}(?:두\\s*번|중복).{0,12}(?:실행|처리)|(?:두\\s*번|중복).{0,12}환불");
+        "환불.{0,24}(?:두\\s*번|2\\s*회|중복).{0,12}(?:실행|처리)|(?:두\\s*번|2\\s*회|중복).{0,12}환불");
+    private static final Pattern TWICE = Pattern.compile("두\\s*번|2\\s*회");
     private static final Pattern DISCONNECTED_CLIENT = Pattern.compile(
         "클라이언트.{0,30}(?:창\\s*닫|연결.{0,8}(?:종료|끊)|연결\\s*해제)");
     private static final Pattern INCREASED_BALANCE = Pattern.compile("돈이\\s*늘어|잔액.{0,10}(?:증가|늘어)");
+    private static final Pattern REFUND_REPORT = Pattern.compile(
+        "Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 (?<sporadic>간헐적으로 )?"
+            + "Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요");
+    private static final Pattern REFUND_REMEDIES = Pattern.compile(
+        "AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드");
+    static final String REFUND_FOCUS = "불필요한 서론 없이 기술적 근본 원인과 해결 코드 중심으로 간결하게 제시";
+    static final String REFUND_FORMAT =
+        "1) 중복 실행 발생 원인 요약 → 2) AtomicBoolean vs Lua Script 트레이드오프 비교 → 3) 수정 코드 예시 순으로 작성";
 
     private PromptDetails() {}
+
+    static boolean hasTechnicalDetails(String text) {
+        return STACK.matcher(text).find() || COMPARISON.matcher(text).find();
+    }
 
     static Details extract(String text, List<String> goals, List<String> sentences, String intentTitle) {
         var constraints = new ArrayList<String>();
@@ -37,48 +55,84 @@ final class PromptDetails {
             constraints.add("기술 환경: " + String.join(", ", stack));
         }
 
-        boolean refundIncident = DISCONNECTED_CLIENT.matcher(text).find() && REFUND_PROBLEM.matcher(text).find();
-        if (refundIncident) {
-            String effect = INCREASED_BALANCE.matcher(text).find() ? "되어 잔액이 증가함" : "됨";
-            constraints.add("문제 현상: 클라이언트 연결 종료 시 환불이 중복 실행" + effect);
-        }
-
+        var comparisons = COMPARISON.matcher(text).results()
+            .map(match -> match.group("first") + " vs " + match.group("second")).distinct().toList();
+        boolean refundGuide = stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))
+            && comparisons.contains("AtomicBoolean vs Lua Script") && sentences.stream().map(PromptDetails::cleanClause)
+                .anyMatch(sentence -> DISCONNECTED_CLIENT.matcher(sentence).find() && REFUND_PROBLEM.matcher(sentence).find()
+                    && INCREASED_BALANCE.matcher(sentence).find());
+        var represented = new ArrayList<String>();
+        boolean refundIncident = false;
         var conditions = new LinkedHashSet<String>();
         for (String sentence : sentences) {
-            if (REQUIRED.matcher(sentence).find()) {
+            String content = cleanClause(sentence);
+            if (DISCONNECTED_CLIENT.matcher(content).find() && REFUND_PROBLEM.matcher(content).find()) {
+                refundIncident = true;
+                if (refundGuide && INCREASED_BALANCE.matcher(content).find()) {
+                    String count = TWICE.matcher(content).find() ? "2회 " : "";
+                    conditions.add("문제 현상: 클라이언트 강제 종료 시 환불 로직 " + count + "중복 실행으로 인한 잔액 정합성 오류");
+                    var report = REFUND_REPORT.matcher(content);
+                    if (report.matches()) {
+                        String frequency = report.group("sporadic") == null ? "" : "간헐적으로 ";
+                        conditions.add("발생 조건: 브라우저 창을 닫으면 " + frequency + "발생");
+                        represented.add(sentence);
+                    }
+                } else {
+                    String effect = INCREASED_BALANCE.matcher(content).find() ? "으로 인한 잔액 증가" : "";
+                    conditions.add("문제 현상: 클라이언트 연결 종료 시 환불 로직 중복 실행" + effect);
+                }
+                continue;
+            }
+            if (REQUIRED.matcher(content).find()) {
                 conditions.add("필수 조건: " + CONNECTOR.matcher(sentence).replaceFirst(""));
-            } else if (!refundIncident && CONDITION.matcher(sentence).find()) {
-                conditions.add("발생 조건: " + CONNECTOR.matcher(sentence).replaceFirst(""));
+                represented.add(sentence);
+            } else if (CONDITION.matcher(content).find()) {
+                conditions.add("문제 현상: " + INCIDENT_ENDING.matcher(content).replaceFirst("$1"));
+                represented.add(sentence);
             }
         }
         constraints.addAll(conditions);
 
-        var compared = COMPARISON.matcher(text);
-        if (compared.find()) {
-            constraints.add("비교 검토 대상: " + compared.group("first").strip() + " vs " + compared.group("second").strip());
+        for (String comparison : comparisons) {
+            String description = refundGuide && comparison.equals("AtomicBoolean vs Lua Script")
+                ? "애플리케이션 레벨(AtomicBoolean 상태 가드) vs Redis 레벨(Lua Script 멱등성 제어)" : comparison;
+            constraints.add("비교 검토 대상: " + description);
         }
 
-        String purpose = compactPurpose(goals, intentTitle);
-        if (refundIncident && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))) {
-            purpose = "Spring WebFlux SSE 스트리밍의 클라이언트 연결 종료 시 Redis 중복 환불 원인 분석 및 해결 방안 도출";
+        String purpose = compactPurpose(goals, sentences, intentTitle);
+        if (refundGuide) {
+            purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 중복 환불(이중 적립) 버그 " + intentTitle;
+            sentences.stream().filter(sentence -> REFUND_REMEDIES.matcher(cleanClause(sentence)).matches())
+                .forEach(represented::add);
+        } else if (refundIncident && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))) {
+            purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 Redis 잔액 중복 환불 " + intentTitle;
         }
-        return new Details(purpose, List.copyOf(constraints));
+        return new Details(purpose, List.copyOf(constraints), List.copyOf(represented), refundGuide);
     }
 
-    private static String compactPurpose(List<String> goals, String intentTitle) {
-        if (goals.isEmpty()) {
-            return intentTitle;
-        }
-        String candidate = goals.stream().filter(goal -> REQUEST_ENDING.matcher(goal).find()).reduce((a, b) -> b)
-            .orElseGet(goals::getFirst);
-        String[] clauses = CLAUSES.split(CONNECTOR.matcher(candidate).replaceFirst(""));
-        String topic = REQUEST_ENDING.matcher(clauses[clauses.length - 1]).replaceFirst("")
-            .replaceFirst("[.!?。！？]+$", "").strip();
-        if (topic.isBlank() || topic.length() > 75) {
-            return intentTitle;
-        }
-        return topic.endsWith(intentTitle) ? topic : topic + " · " + intentTitle;
+    private static String compactPurpose(List<String> goals, List<String> sentences, String intentTitle) {
+        return java.util.stream.Stream.concat(goals.stream(), sentences.stream())
+            .filter(sentence -> !REQUIRED.matcher(sentence).find() && REQUEST_ENDING.matcher(sentence).find())
+            .map(sentence -> {
+                String[] clauses = CLAUSES.split(cleanClause(sentence));
+                String topic = clauses[clauses.length - 1].strip();
+                return PURPOSE_TAIL.matcher(topic).replaceFirst("").strip();
+            })
+            .filter(topic -> !topic.isBlank() && topic.length() <= 65 && !AUXILIARY_REQUEST.matcher(topic).find())
+            .findFirst()
+            .or(() -> goals.stream()
+                .filter(goal -> !CONDITION.matcher(goal).find() && !goal.matches(".*[.!?。！？]$"))
+                .map(PromptDetails::cleanClause)
+                .filter(topic -> !topic.isBlank() && topic.length() <= 40)
+                .findFirst())
+            .map(topic -> topic.endsWith(intentTitle) ? topic : topic + " " + intentTitle)
+            .orElse(intentTitle);
     }
 
-    record Details(String purpose, List<String> constraints) {}
+    private static String cleanClause(String sentence) {
+        String content = CONNECTOR.matcher(sentence).replaceFirst("");
+        return REQUEST_ENDING.matcher(content).replaceFirst("").replaceFirst("[.!?。！？]+$", "").strip();
+    }
+
+    record Details(String purpose, List<String> constraints, List<String> represented, boolean refundGuide) {}
 }

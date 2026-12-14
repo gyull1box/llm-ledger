@@ -32,19 +32,63 @@ class PromptOptimizerGeneralizationTest {
         var result = optimize("아 진짜 왜 이러지? 지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 "
             + "간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요. "
             + "AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.");
-        for (String part : new String[] {"Spring WebFlux", "SSE", "Redis", "AtomicBoolean", "Lua Script", "두 번",
-                "브라우저 창 닫으면", "발생 원인 요약", "대안별 트레이드오프", "해결 코드/조치 방안"}) {
+        for (String part : new String[] {"Spring WebFlux", "SSE", "Redis", "AtomicBoolean", "Lua Script", "2회",
+                "브라우저 창을 닫으면 간헐적으로 발생", "중복 실행 발생 원인 요약", "트레이드오프 비교", "수정 코드 예시"}) {
             assertTrue(result.contains(part), result);
         }
         assertFalse(result.contains("아 진짜 왜 이러지"), result);
+        assertDebugSections(result);
+    }
+
+    @Test
+    void extractsDebuggingDetailsEvenWhenARepeatedSentenceIsCompressed() {
+        String incident = "지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 "
+            + "간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요.";
+        String method = " AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.";
+        String prompt = incident + " " + incident + method;
+        var optimized = optimizer.analyze(prompt, 800);
+        var compact = optimizer.compact(prompt, 800);
+        assertDebugSections(optimized.prompt());
+        assertDebugSections(compact.prompt());
+        assertEquals(640, optimized.maxTokens());
+        assertEquals(640, compact.maxTokens());
+        assertEquals(500, optimizer.analyze(prompt, 500).maxTokens());
+        assertEquals(800, optimizer.analyze(prompt + " 해결 코드는 상세히 작성해줘.", 800).maxTokens());
+    }
+
+    @Test
+    void separatesGenericConditionsAndBothComparisonForms() {
+        var result = optimize("근데 Redis 연결이 끊기면 PostgreSQL 저장이 실패해요. "
+            + "재시도는 3회 이내로 제한하는 것이 필수예요. "
+            + "R2DBC vs JDBC. Docker와 Kubernetes의 장단점도 포함해줘. "
+            + "지금 저장 오류의 원인을 알려줘요.");
         String[] sections = result.split("\n\n### ");
-        assertTrue(sections[0].endsWith("- 목적: Spring WebFlux SSE 스트리밍의 클라이언트 연결 종료 시 Redis 중복 환불 원인 분석 및 해결 방안 도출"), result);
+        assertEquals("### 1. 목적 및 대상\n- 목적: 저장 오류 원인 분석 및 해결 방안 도출", sections[0], result);
+        var constraints = sections[1].lines().toList();
+        for (String line : List.of("- 기술 환경: Redis, PostgreSQL, R2DBC, JDBC, Docker, Kubernetes",
+                "- 문제 현상: Redis 연결이 끊기면 PostgreSQL 저장이 실패",
+                "- 필수 조건: 재시도는 3회 이내로 제한하는 것이 필수예요.",
+                "- 비교 검토 대상: R2DBC vs JDBC", "- 비교 검토 대상: Docker vs Kubernetes")) {
+            assertTrue(constraints.contains(line), result);
+        }
+    }
+
+    private static void assertDebugSections(String result) {
+        String[] sections = result.split("\n\n### ");
+        assertEquals(3, sections.length, result);
+        assertEquals("### 1. 목적 및 대상\n- Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 "
+            + "중복 환불(이중 적립) 버그 원인 분석 및 해결 방안 도출", sections[0], result);
         assertFalse(sections[0].contains("알려줘요"), result);
         assertFalse(sections[0].contains("늘어나요"), result);
-        assertTrue(sections[1].contains("- 기술 환경: Spring WebFlux, SSE, Redis, AtomicBoolean, Lua Script"), result);
-        assertTrue(sections[1].contains("- 문제 현상: 클라이언트 연결 종료 시 환불이 중복 실행되어 잔액이 증가함"), result);
-        assertTrue(sections[1].contains("- 비교 검토 대상: AtomicBoolean vs Lua Script"), result);
-        assertTrue(sections[1].contains("- 답변 범위: 불필요한 서론 없이 핵심 결론만 간결하게 제시"), result);
+        var constraints = sections[1].lines().toList();
+        for (String line : List.of("- 기술 환경: Spring WebFlux, SSE, Redis, AtomicBoolean, Lua Script",
+                "- 문제 현상: 클라이언트 강제 종료 시 환불 로직 2회 중복 실행으로 인한 잔액 정합성 오류",
+                "- 비교 검토 대상: 애플리케이션 레벨(AtomicBoolean 상태 가드) vs Redis 레벨(Lua Script 멱등성 제어)",
+                "- 불필요한 서론 없이 기술적 근본 원인과 해결 코드 중심으로 간결하게 제시")) {
+            assertTrue(constraints.contains(line), result);
+        }
+        assertEquals("3. 출력 형식\n- 1) 중복 실행 발생 원인 요약 → 2) AtomicBoolean vs Lua Script "
+            + "트레이드오프 비교 → 3) 수정 코드 예시 순으로 작성", sections[2], result);
     }
 
     @Test

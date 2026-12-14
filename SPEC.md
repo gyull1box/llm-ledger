@@ -63,6 +63,8 @@ UUID Idempotency-Key 하나당 Lua에서 예상 최대 비용을 홀딩한다. �
 
 응답은 `quoteId`, 원본 프롬프트, `structuredOptimizedPrompt`, 품질 점수 `before`와 `after`, 피드백 목록, 원본 및 최적화 추정 토큰, 절감 추정 토큰, `optimizedMaxTokens`를 포함한다. 명시적인 출력 제약이 적용되고 모호성이 해소된 경우에만 출력 상한을 낮춘다. 견적은 사용자와 원본에 바인딩해 `quote:{quoteId}`에 TTL 300초로 저장한다.
 
+연결 종료로 인한 중복 환불을 분석할 때, 출력 형식이나 상세 설명에 대한 별도 요구가 없으면 원인 요약, 가드 방식 비교, 수정 코드 예시의 3단계로 제안한다. 이 형식과 간결성 제약이 적용된 요청의 출력 상한은 원래 상한과 640토큰 중 작은 값이다.
+
 ### Step C · 견적 승인 및 원장 반영
 
 - `quoteId`를 생략하면 기존 경로로 실행하고 `SKIPPED`를 기록한다. `acceptOptimization=true`에 필요한 견적 ID가 빠지면 400을 반환한다.

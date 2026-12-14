@@ -47,6 +47,7 @@ public final class PromptRules {
     private static final String RANKED_OPTIONS =
         "구성: 우선순위별 핵심 요약 리스트 (최대 3개 안, 항목별 예상 소요 시간/비용 및 핵심 근거 포함)";
     private static final String SUGGESTED_LIMIT = "핵심 10개 항목 이내로 작성해줘.";
+    private static final int CONCISE_REFUND_GUIDE_MAX_TOKENS = 640;
 
     public Result analyze(String original, int maxTokens) {
         return analyze(original, maxTokens, true);
@@ -136,32 +137,39 @@ public final class PromptRules {
         boolean explicitFormat = EXPLICIT_FORMAT.matcher(cleaned).find() || lengthSuggestion;
         var intent = classifyIntent(cleaned);
         var defaultFormat = !enrich || explicitFormat ? null : intent.format;
-        boolean structured = unique.size() > 1 || lengthSuggestion || defaultFormat != null || explicitFormat;
-        if (structured && enrich && !duplicate) {
+        boolean structured = unique.size() > 1 || lengthSuggestion || defaultFormat != null || explicitFormat
+            || PromptDetails.hasTechnicalDetails(cleaned);
+        boolean conciseRefundGuide = false;
+        if (structured) {
             var goals = List.copyOf(slots.get(Slot.GOAL));
             var audience = goals.stream().filter(goal -> AUDIENCE.matcher(goal).find()).toList();
             var objectives = goals.stream().filter(goal -> !audience.contains(goal)).toList();
             var details = PromptDetails.extract(cleaned, objectives, unique, intent.title);
             var conditions = slots.get(Slot.CONSTRAINT);
+            conditions.removeIf(condition -> details.represented().contains(condition) || details.constraints().stream()
+                .anyMatch(extracted -> extracted.endsWith(": " + condition)));
             conditions.addAll(0, details.constraints());
             for (String goal : objectives) {
-                if (conditions.stream().noneMatch(condition -> condition.endsWith(goal))) {
+                if (!details.represented().contains(goal) && conditions.stream().noneMatch(condition -> condition.endsWith(goal))) {
                     conditions.add("요청 맥락: " + goal);
                 }
             }
             slots.get(Slot.GOAL).clear();
-            slots.get(Slot.GOAL).add("목적: " + details.purpose());
+            slots.get(Slot.GOAL).add(details.refundGuide() ? details.purpose() : "목적: " + details.purpose());
             audience.forEach(goal -> slots.get(Slot.GOAL).add("대상: " + goal));
-        }
-        if (structured && enrich) {
-            if (!hasExplicitDetail(cleaned)) {
-                slots.get(Slot.CONSTRAINT).add(CONCISE);
+            slots.get(Slot.FORMAT).removeAll(details.represented());
+            boolean concise = !hasExplicitDetail(cleaned);
+            if (concise) {
+                conditions.add(details.refundGuide() ? PromptDetails.REFUND_FOCUS : CONCISE);
             }
             String context = timeContext(cleaned);
             if (context != null && OPTIONS.matcher(cleaned).find()) {
-                slots.get(Slot.CONSTRAINT).add(context);
+                conditions.add(context);
             }
-            if (defaultFormat != null) {
+            if (details.refundGuide() && !explicitFormat) {
+                slots.get(Slot.FORMAT).add(PromptDetails.REFUND_FORMAT);
+                conciseRefundGuide = concise;
+            } else if (defaultFormat != null) {
                 slots.get(Slot.FORMAT).add(defaultFormat);
             }
         }
@@ -177,6 +185,9 @@ public final class PromptRules {
             int itemLimit = lengthSuggestion ? 10 : explicitLimit(slots);
             if (itemLimit > 0) {
                 optimizedMax = Math.min(maxTokens, Math.max(256, itemLimit * 80));
+            } else if (conciseRefundGuide && unique.stream().noneMatch(PromptRules::hasConflictingLimit)) {
+                // Leave room for the comparison and code example in the three-part format.
+                optimizedMax = Math.min(maxTokens, CONCISE_REFUND_GUIDE_MAX_TOKENS);
             }
         }
         int ambiguityPenalty = (broad ? 25 : 0) + (vague ? 15 : 0);
@@ -306,14 +317,16 @@ public final class PromptRules {
                 output.append("\n\n");
             }
             output.append(slot.heading);
-            if (enrich && slot == Slot.CONSTRAINT) output.append(" (필수 반영)");
+            if (slot == Slot.CONSTRAINT) output.append(" (필수 반영)");
             for (String sentence : slots.get(slot)) {
                 String label = switch (slot) {
-                    case GOAL -> "요청";
+                    case GOAL -> "";
                     case CONSTRAINT -> "조건";
                     case FORMAT -> "형식";
                 };
-                output.append("\n- ").append(!enrich || sentence.matches("^[가-힣 ]{1,12}: .*") ? "" : label + ": ")
+                output.append("\n- ").append(!enrich || label.isEmpty() || sentence.startsWith("1)")
+                        || sentence.equals(PromptDetails.REFUND_FOCUS) || sentence.matches("^[가-힣 ]{1,12}: .*")
+                        ? "" : label + ": ")
                     .append(sentence);
             }
         }
