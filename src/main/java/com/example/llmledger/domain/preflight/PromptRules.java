@@ -193,6 +193,14 @@ public final class PromptRules {
         if (hasHeading || prepared.sentences().isEmpty()) {
             return passthrough(prepared, maxTokens, maxTokens, hasHeading);
         }
+        if (!separated.hasCode() && !prepared.log().present()) {
+            var focused = OrderAmountReview.format(prose).or(() -> RedisConnectionReview.format(prose));
+            if (focused.isPresent()) {
+                var notes = new ArrayList<>(feedback);
+                notes.add(new Feedback(CONTEXT_REORDERED, "검토에 필요한 입력값과 요청을 구분했습니다."));
+                return new Result(focused.get(), halfBudget(maxTokens), new Quality(90, 100), notes);
+            }
+        }
         boolean structuredIntent = classified.architecture() || prepared.log().present() || EXPLICIT_COMPARISON.matcher(prose).find()
             || PromptDetails.hasNamedComparison(prose);
         if (!separated.hasCode() && !structuredIntent && !FAST_ROUTE.matcher(prose).matches() && !DIRECT_ROUTE.matcher(prose).matches()
@@ -337,6 +345,8 @@ public final class PromptRules {
                 defaultFormat = "구성: 선택지별 장단점 비교 → 요구 조건에 맞는 선택과 근거";
             } else if (log.present()) {
                 defaultFormat = "구성: 로그 근거 → 원인 분석 → 수정 방법 및 검증 절차";
+            } else if (PromptDetails.misreportedCost(cleaned)) {
+                defaultFormat = "구성: 비용 증감 판정 기준 → 정보 보완 안내 → 검증 사례";
             } else if (hasCode && intent == Intent.ANALYSIS_DEBUG) {
                 defaultFormat = CODE_DEBUG_FORMAT;
             }
@@ -378,7 +388,7 @@ public final class PromptRules {
                     continue;
                 }
                 if (!details.purpose().contains(subject)) {
-                    conditions.add("고려 사항: " + (topic.equals(goal.replaceFirst("[.!?。！？]+$", "")) ? goal : topic));
+                    conditions.add("고려 사항: " + NounPhraseNormalizer.consideration(goal, topic));
                 }
             }
             boolean concise = !hasExplicitDetail(cleaned);
@@ -398,6 +408,7 @@ public final class PromptRules {
             var representedContents = new LinkedHashSet<String>();
             slots.get(Slot.GOAL).stream().map(PromptDetails::contentKey).forEach(representedContents::add);
             conditions.removeIf(condition -> !representedContents.add(PromptDetails.contentKey(condition)));
+            mergeRelatedConditions(conditions);
         }
         String optimized = structured ? render(slots, enrich) : cleaned;
         if (!optimized.equals(cleaned)) {
@@ -444,8 +455,21 @@ public final class PromptRules {
             List.of(new Feedback(CONTEXT_REORDERED, "이동 목적과 출발·도착 조건을 추출했습니다.")));
     }
 
+    private static void mergeRelatedConditions(List<String> conditions) {
+        for (var label : List.of("문제 현상: ", "고려 사항: ")) {
+            var values = conditions.stream().filter(line -> line.startsWith(label))
+                .map(line -> line.substring(label.length())).toList();
+            if (values.size() > 1) {
+                int first = conditions.indexOf(label + values.getFirst());
+                conditions.removeIf(line -> line.startsWith(label));
+                conditions.add(first, label + String.join(" · ", values));
+            }
+        }
+    }
+
     private static Intent classifyIntent(String text, boolean hasCode, boolean lookup) {
-        if (hasCode || CODE.matcher(text).find()) {
+        if (hasCode || CODE.matcher(text).find() || PromptDetails.misreportedCost(text)
+                || RedisConnectionReview.matches(text) || OrderAmountReview.matches(text)) {
             return Intent.ANALYSIS_DEBUG;
         }
         if (EXPLICIT_COMPARISON.matcher(text).find() || PromptDetails.hasNamedComparison(text)) {

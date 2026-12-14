@@ -54,6 +54,12 @@ final class PromptDetails {
     private static final Pattern CLAUSES = Pattern.compile("[,，]\\s*|(?<=(?:인데|해서|돼서|하면|으면|할 때))\\s+");
     private static final Pattern PURPOSE_TAIL = Pattern.compile("의?\\s+(?:요약|정리|추천|작성|분석|원인[을이]?)$");
     private static final Pattern SLOT_LABEL = Pattern.compile("^[가-힣 ]{1,12}:\\s*");
+    private static final Pattern INCORRECT_SAVINGS = Pattern.compile(
+        "(크레딧|비용|요금).{0,32}(?:늘었|증가|올랐|높아).{0,32}절감.{0,20}(?:표현|표시|표출|나오|보이)");
+    private static final Pattern REQUESTED_FIELDS = Pattern.compile(
+        "(?:추가\\s*)?정보가\\s*필요한\\s*(?:경우[는에]?|때[는]?)\\s*"
+            + "(?<fields>[가-힣A-Za-z0-9 ,，]{1,100}?)\\s*(?:등등?|[을를]\\s*(?:요청|안내|표시))");
+    private static final Pattern DEFER_OPTIMIZATION = Pattern.compile("최적화\\s*(?:하지\\s*(?:않|말)|보류|금지|생략)");
     private static final Pattern AUXILIARY_REQUEST = Pattern.compile("(?:포함|반영|추가|제외)$");
     private static final Pattern INCIDENT_ENDING = Pattern.compile("(실패|발생|증가|감소)(?:해요|합니다|돼요|됩니다)$");
     private static final Pattern REPEATED_ERROR = Pattern.compile(
@@ -79,6 +85,10 @@ final class PromptDetails {
         "1) 중복 실행 발생 원인 요약 → 2) AtomicBoolean vs Lua Script 트레이드오프 비교 → 3) 수정 코드 예시 순으로 작성";
 
     private PromptDetails() {}
+
+    static boolean misreportedCost(String text) {
+        return INCORRECT_SAVINGS.matcher(text).find();
+    }
 
     static boolean hasTechnicalDetails(String text) {
         return STACK.matcher(text).find() || hasNamedComparison(text);
@@ -136,6 +146,7 @@ final class PromptDetails {
         boolean refundIncident = false;
         String incidentPurpose = null;
         var conditions = new LinkedHashSet<String>();
+        boolean costIssue = misreportedCost(text);
         boolean codeDisconnect = !codeBlocks.isEmpty() && !architectureRequest && NPE.matcher(text).find()
             && DISCONNECTED_CLIENT.matcher(text).find();
         for (String sentence : sentences) {
@@ -143,6 +154,34 @@ final class PromptDetails {
                 continue;
             }
             String content = cleanClause(sentence);
+            if (content.matches("그리고|근데|그런데")) {
+                represented.add(sentence);
+                continue;
+            }
+            if (costIssue) {
+                var incorrect = INCORRECT_SAVINGS.matcher(content);
+                if (incorrect.find() && !content.matches(".*(?:\\d|<[A-Z_]+_).*")) {
+                    String unit = incorrect.group(1);
+                    incidentPurpose = "프롬프트 최적화 비용 증감 표시 오류 수정";
+                    conditions.add("문제 현상: " + unit + " 증가를 절감으로 잘못 표시");
+                    represented.add(sentence);
+                    continue;
+                }
+                var fields = REQUESTED_FIELDS.matcher(content);
+                if (fields.find() && !content.contains("<")) {
+                    conditions.add("정보 부족 시: " + fields.group("fields").strip() + " 등 필요한 정보 입력 안내");
+                    if (DEFER_OPTIMIZATION.matcher(content).find()) {
+                        conditions.add("처리 기준: 추가 정보 입력 전까지 최적화 보류");
+                    }
+                    represented.add(sentence);
+                    continue;
+                }
+                if (DEFER_OPTIMIZATION.matcher(content).find() && !content.matches(".*[0-9<].*")) {
+                    conditions.add("처리 기준: 추가 정보 입력 전까지 최적화 보류");
+                    represented.add(sentence);
+                    continue;
+                }
+            }
             var repeated = REPEATED_ERROR.matcher(content);
             if (repeated.matches()) {
                 String subject = repeated.group("event") + " 직후 " + repeated.group("service") + " " + repeated.group("error");
@@ -268,6 +307,7 @@ final class PromptDetails {
 
     static String contentKey(String bullet) {
         String content = SLOT_LABEL.matcher(bullet).replaceFirst("");
+        content = content.replaceFirst("^(?:문제 현상|고려 사항)\\s*[:：]\\s*", "");
         return requirement(content).replaceAll("\\s+", " ").strip();
     }
 
@@ -302,7 +342,7 @@ final class PromptDetails {
     }
 
     private static String stripOutputDirective(String sentence) {
-        String content = CONNECTOR.matcher(sentence).replaceFirst("");
+        String content = NounPhraseNormalizer.sharedReview(CONNECTOR.matcher(sentence).replaceFirst(""));
         var output = OUTPUT_DIRECTIVE.matcher(content);
         if (output.find()) {
             return content.substring(0, output.start()).strip().replaceFirst("[을를]$", "");

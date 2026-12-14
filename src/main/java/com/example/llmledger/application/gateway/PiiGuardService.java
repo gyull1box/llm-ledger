@@ -45,7 +45,9 @@ public final class PiiGuardService {
             }
             long expiresAt = now.getEpochSecond() + APPROVAL_TTL_SECONDS;
             var suggestions = new ArrayList<String>();
-            if (session.hasType("NAME") || session.hasType("PHONE") || session.hasType("EMAIL")) {
+            if (session.hasType("PASSWORD") || session.hasType("HOST")) {
+                suggestions.add("접속 정보는 가명으로 유지하고 연결 시점과 오류 메시지를 제공하세요.");
+            } else if (session.hasType("NAME") || session.hasType("PHONE") || session.hasType("EMAIL")) {
                 suggestions.add("같은 고객의 기록을 묶어야 한다면 일관된 고객 가명을 사용하세요.");
             }
             if (session.hasType("RRN") || session.hasType("ACCOUNT")) {
@@ -102,6 +104,8 @@ public final class PiiGuardService {
             case "RRN" -> "예: 본인 확인 완료";
             case "ACCOUNT" -> "예: 내부 대조 결과 일치";
             case "API_KEY" -> "예: 인증 오류 401";
+            case "PASSWORD" -> "예: 인증 성공 여부";
+            case "HOST" -> "예: 내부 Redis 서버";
             case "ORG" -> "예: 중소 소프트웨어 기업";
             case "QUASI" -> "예: 개발 경력 7년";
             case "ADDRESS" -> "예: 수도권 거주";

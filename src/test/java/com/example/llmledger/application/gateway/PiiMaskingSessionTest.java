@@ -10,6 +10,23 @@ import reactor.test.StepVerifier;
 
 class PiiMaskingSessionTest {
     @Test
+    void masksOnlyConfigValuesAndNeverEchoesCredentials() {
+        String input = "spring.data.redis.host=192.0.2.18\nspring.data.redis.password=synthetic_value!\n"
+            + "user_email=demo_user@example.org\nbackup_email=demo_user@example.org";
+        StepVerifier.create(PiiGuardService.protect(ChatInput.text(input), true, (masked, cache) -> {
+            assertTrue(!cache);
+            String text = masked.messages().getFirst().content();
+            assertEquals("spring.data.redis.host=<HOST_1>\nspring.data.redis.password=<PASSWORD_1>\n"
+                + "user_email=<EMAIL_1>\nbackup_email=<EMAIL_1>", text);
+            try (var second = new PiiMaskingSession(masked)) {
+                assertEquals(masked, second.maskedInput());
+            }
+            return Flux.just("<PASS", "WORD_1> <HOST_1> <EMA", "IL_1>");
+        })).expectNext("<PASSWORD_1> <HOST_1> ", "demo_user@example.org")
+            .expectComplete().verify(Duration.ofSeconds(5));
+    }
+
+    @Test
     void masksKoreanServiceAndLandlineNumbersAndRestoresSplitPhoneTokens() {
         String input = "문의처 1588-0000, 1644-0000, 1899-0000. 유선 02-000-0000, 031-0000-0000, 휴대폰 011-000-0000. "
             + "계좌 000-00-000000, 일시 2026-12-14.";

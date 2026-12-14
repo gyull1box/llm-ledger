@@ -33,6 +33,7 @@ final class PiiMaskingSession implements AutoCloseable {
                 String value = hit.group(type);
                 String prefix = switch (type) {
                     case "APIKEY" -> "API_KEY";
+                    case "LABELEDEMAIL" -> "EMAIL";
                     case "LABELEDPHONE" -> "PHONE";
                     case "LABELEDRRN" -> "RRN";
                     case "CARNUMBER" -> "CAR_NUMBER";
@@ -45,7 +46,10 @@ final class PiiMaskingSession implements AutoCloseable {
                     do {
                         token = "<" + prefix + "_" + sequence.merge(prefix, 1, Integer::sum) + ">";
                     } while (reserved.contains(token));
-                    originals.put(token, value);
+                    originals.put(token, switch (prefix) {
+                        case "PASSWORD", "HOST" -> token;
+                        default -> value;
+                    });
                     return token;
                 });
                 String label = hit.group().substring(0, hit.start(type) - hit.start());

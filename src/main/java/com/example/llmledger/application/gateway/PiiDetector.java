@@ -3,7 +3,7 @@ package com.example.llmledger.application.gateway;
 import java.util.regex.Pattern;
 
 final class PiiDetector {
-    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY|CAR_NUMBER|NAME|ORG|QUASI|ADDRESS|ID|LINK)_[0-9]{1,9}>");
+    static final Pattern PLACEHOLDER = Pattern.compile("<(?:PHONE|EMAIL|RRN|ACCOUNT|API_KEY|CAR_NUMBER|NAME|ORG|QUASI|ADDRESS|ID|LINK|PASSWORD|HOST)_[0-9]{1,9}>");
     static final int MAX_PLACEHOLDER_LENGTH = "<CAR_NUMBER_123456789>".length();
     private static final String NAME_CONTEXT =
         "(?<![\\p{L}\\p{N}_])(?:(?:고객명|담당자명|성명|이름|지원자명|추천인명)[ \\t]*[:：=][ \\t]*"
@@ -11,11 +11,17 @@ final class PiiDetector {
             + "(?:\\d{6}-[1-8]\\d{6}|010-\\d{4}-\\d{4})))";
     private static final String FIELD_START = "(?<![\\p{L}\\p{N}_])";
     private static final String FIELD_SEPARATOR = "[ \\t]*[:：=][ \\t]*";
+    private static final String EMAIL_VALUE = "[A-Za-z0-9_.!#$%&'*+/=?^\u0060{|}~-]{1,64}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+";
+    private static final String CONFIG_FIELD = "(?m:^[ \\t]*(?:[a-z0-9_.-]+[._-])?";
+    private static final String CONFIG_SEPARATOR = "[ \\t]*[:：=][ \\t]*+";
 
     // Specific formats precede the ambiguous bank account shape.
     static final Pattern SENSITIVE = Pattern.compile(
         "(?<APIKEY>(?<![\\w-])sk-[A-Za-z0-9_-]{8,})"
-        + "|(?<EMAIL>(?<![A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-])[A-Za-z0-9.!#$%&'*+/=?^\u0060{|}~-]{1,64}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)"
+        + "|" + CONFIG_FIELD + "password" + CONFIG_SEPARATOR + "(?!<PASSWORD_[0-9]+>\\h*$)(?<PASSWORD>\\S[^\\r\\n]*))"
+        + "|" + CONFIG_FIELD + "host" + CONFIG_SEPARATOR + "(?!<HOST_[0-9]+>)(?<HOST>\\S+))"
+        + "|" + FIELD_START + "(?:[a-z0-9_.-]+[._-])?e-?mail" + FIELD_SEPARATOR + "(?<LABELEDEMAIL>" + EMAIL_VALUE + ")"
+        + "|(?<EMAIL>(?<![A-Za-z0-9_.!#$%&'*+/=?^\u0060{|}~-])" + EMAIL_VALUE + ")"
         + "|(?<PHONE>(?<!\\d)(?<!\\d-)(?:0\\d{1,2}-\\d{3,4}|1[568]\\d{2})-\\d{4}(?!\\d|-\\d))"
         + "|(?<RRN>(?<!\\d)\\d{6}-[1-8]\\d{6}(?!\\d))"
         + "|" + FIELD_START + "(?<CARNUMBER>\\d{2,3}[가-힣]\\d{4})"
@@ -47,7 +53,7 @@ final class PiiDetector {
     // Java regex named groups do not permit underscores.
     static final String[] TYPES = {"APIKEY", "EMAIL", "PHONE", "RRN", "ACCOUNT", "NAME", "ORG",
         "QUASI", "QUASIRESIDENCE", "INITIAL", "ID", "LINK", "ADDRESS", "LABELEDPHONE", "LABELEDRRN",
-        "CARNUMBER", "INLINEORG"};
+        "CARNUMBER", "INLINEORG", "LABELEDEMAIL", "PASSWORD", "HOST"};
 
     private PiiDetector() {}
 }

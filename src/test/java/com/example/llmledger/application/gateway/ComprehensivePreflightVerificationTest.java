@@ -30,6 +30,85 @@ class ComprehensivePreflightVerificationTest {
                 new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 75))))));
 
     @Test
+    void separatesMaskedRedisSettingsFromPoolExamples() {
+        String input = "Redis 연결이 간헐적으로 끊깁니다. 설정 파일 점검 요청.\n"
+            + "spring.data.redis.host=192.0.2.20\nspring.data.redis.password=synthetic_only!\n"
+            + "user_email=example_user@example.org\ntimeout: 0 ...";
+        verify(input, 800, quote -> {
+            assertFeedback(quote, FeedbackType.PII_MASKED_WARNING);
+            assertContains(quote, "Redis 커넥션", "<HOST_1>", "<PASSWORD_1>", "<EMAIL_1>",
+                "설정 요약", "timeout: 0", "예시", "lettuce.pool.max-active: 8", "max-idle: 8", "min-idle: 0",
+                "커넥션 누수", "타임아웃", "운영 권장 설정값");
+            assertNoFragments(quote, "고려 사항", "초안 작성", "user_<", "synthetic_only", "192.0.2.20", "@example.org");
+            assertTrue(quote.originalPrompt().contains("user_email=<EMAIL_1>"));
+            assertFalse(quote.originalPrompt().contains("synthetic_only"));
+        });
+        verify(input.replace("0 ...", "2500ms\nspring.data.redis.lettuce.pool.max-active=21\nmax-idle: 5\nmin-idle: 2"), 800, quote -> {
+            assertContains(quote, "timeout: 2500ms", "max-active: 21", "max-idle: 5", "min-idle: 2");
+            assertNoFragments(quote, "max-active: 8", "예시", "고려 사항");
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", ", ... (중략 45줄) ..."})
+    void projectsOnlyTheAmountsOfACompleteOrder(String omission) {
+        String input = "주문 API 응답의 금액 정합성을 검증해 주세요.\n`"
+            + """
+            {"status":200,"data":{"orderId":300,"items":[{"id":1,"price":1200,"qty":3},{"price":700,"qty":2}],"discount":500,"totalAmount":4800%s}}
+            """.formatted(omission).strip() + "`";
+        verify(input, 800, quote -> {
+            assertContains(quote, "검증 규칙", "price * qty", "discount", "입력 데이터", "1줄", "2가지",
+                "{\"items\":[{\"price\":1200,\"qty\":3},{\"price\":700,\"qty\":2}],\"discount\":500,\"totalAmount\":4800}");
+            assertNoFragments(quote, "중략", "orderId", "status", "고려 사항");
+        });
+    }
+
+    @Test
+    void preservesIncompleteOrderDataAndFencedJson() {
+        var incomplete = "주문 금액 정합성 검증\n{\"items\":[{\"price\":30}],\"discount\":2,\"totalAmount\":28}";
+        verify(incomplete, 800, quote -> assertEquals(incomplete, quote.structuredOptimizedPrompt()));
+        String code = "```json\n{\"items\":[{\"price\":30,\"qty\":2}],\"discount\":2,\"totalAmount\":58}\n```";
+        verify("주문 금액 정합성 검증\n" + code, 800, quote -> assertContains(quote, code));
+    }
+
+    @Test
+    void nominalizesScheduledOperationalRisksAndPreservesTheChecklist() {
+        String input = "안녕하세요! 다음 주 금요일에 사내 주문 시스템 오픈하는데 장애 나면 큰일이라서요. "
+            + "운영팀이랑 개발팀 같이 볼 점검 항목 리스트로 정리해 줄 수 있을까요? 너무 길지 않게 부탁드려요. 감사합니다!";
+        verify(input, 800, quote -> {
+            assertContains(quote, "고려 사항: 다음 주 금요일 사내 주문 시스템 오픈 시 장애 발생 상황",
+                "운영팀", "개발팀", "핵심 항목 10개 이내", "형식: 리스트");
+            assertNoFragments(quote, "큰일", "하는데", "같이 볼", "이랑", "부탁드려요", "감사합니다");
+        });
+        verify("내일 오전 9시에 정산 배포할 예정인데 오류가 생기면 걱정이에요. 점검 순서를 정리해주세요.", 800,
+            quote -> assertContains(quote, "내일 오전 9시 정산 배포 시 오류 발생 상황"));
+    }
+
+    @Test
+    void deduplicatesConditionsWithoutLosingSeparateFailureModes() {
+        String input = "결제하면 요청이 실패합니다. 결제하면 요청이 실패합니다! 환불하면 전송이 실패합니다. "
+            + "처리 리전은 서울. 처리 리전은 서울! 재현 환경은 테스트 서버. 오류 원인을 알려주세요.";
+        verify(input, 800, quote -> {
+            String result = quote.structuredOptimizedPrompt();
+            for (String fragment : List.of("- 문제 현상:", "- 고려 사항:", "결제하면 요청이 실패", "환불하면 전송이 실패",
+                    "처리 리전은 서울", "재현 환경은 테스트 서버")) {
+                assertEquals(1, result.split(java.util.regex.Pattern.quote(fragment), -1).length - 1, result);
+            }
+        });
+    }
+
+    @Test
+    void separatesMisreportedCostFromTheRequestedBehavior() {
+        String input = "그리고.. 모호한 요청에서 예상 비용이 늘었는데 절감이라고 표시되는 문제가 있어. "
+            + "추가 정보가 필요한 경우는 환경, 요청, 최근 변경점 등등.. 필요한 값을 응답에 표시하고 최적화하지 않아야 함";
+        verify(input, 800, quote -> {
+            assertContains(quote, "비용", "절감", "환경, 요청, 최근 변경점", "최적화 보류");
+            assertEquals(1, quote.structuredOptimizedPrompt().split("- 문제 현상:", -1).length - 1);
+            assertNoFragments(quote, "그리고..", "고려 사항:", "초안 작성", "등등", "문제가 있어");
+        });
+    }
+
+    @Test
     void separatesIncidentFactsFromDistressAndUrgency() {
         String input = "아 진짜 큰일 났어요 ㅠㅠ 배포하자마자 주문 API에서 반복적으로 오류가 발생하고 고객 문의 폭주하는데 어떡하죠? "
             + "오전 10시까지는 잘 됐는데 왜 이러는지 모르겠어요. 빨리 좀 봐주세요!";
