@@ -33,6 +33,14 @@ class PromptOptimizerGeneralizationTest {
             assertTrue(result.contains(part), result);
         }
         assertFalse(result.contains("아 진짜 왜 이러지"), result);
+        String[] sections = result.split("\n\n### ");
+        assertTrue(sections[0].endsWith("- 목적: Spring WebFlux SSE 스트리밍의 클라이언트 연결 종료 시 Redis 중복 환불 원인 분석 및 해결 방안 도출"), result);
+        assertFalse(sections[0].contains("알려줘요"), result);
+        assertFalse(sections[0].contains("늘어나요"), result);
+        assertTrue(sections[1].contains("- 기술 환경: Spring WebFlux, SSE, Redis, AtomicBoolean, Lua Script"), result);
+        assertTrue(sections[1].contains("- 문제 현상: 클라이언트 연결 종료 시 환불이 중복 실행되어 잔액이 증가함"), result);
+        assertTrue(sections[1].contains("- 비교 검토 대상: AtomicBoolean vs Lua Script"), result);
+        assertTrue(sections[1].contains("- 답변 범위: 불필요한 서론 없이 핵심 결론만 간결하게 제시"), result);
     }
 
     @Test

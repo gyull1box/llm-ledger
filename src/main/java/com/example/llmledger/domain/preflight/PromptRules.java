@@ -134,8 +134,25 @@ public final class PromptRules {
 
         String cleaned = String.join("\n", unique);
         boolean explicitFormat = EXPLICIT_FORMAT.matcher(cleaned).find() || lengthSuggestion;
-        var defaultFormat = !enrich || explicitFormat ? null : classifyIntent(cleaned).format;
+        var intent = classifyIntent(cleaned);
+        var defaultFormat = !enrich || explicitFormat ? null : intent.format;
         boolean structured = unique.size() > 1 || lengthSuggestion || defaultFormat != null || explicitFormat;
+        if (structured && enrich && !duplicate) {
+            var goals = List.copyOf(slots.get(Slot.GOAL));
+            var audience = goals.stream().filter(goal -> AUDIENCE.matcher(goal).find()).toList();
+            var objectives = goals.stream().filter(goal -> !audience.contains(goal)).toList();
+            var details = PromptDetails.extract(cleaned, objectives, unique, intent.title);
+            var conditions = slots.get(Slot.CONSTRAINT);
+            conditions.addAll(0, details.constraints());
+            for (String goal : objectives) {
+                if (conditions.stream().noneMatch(condition -> condition.endsWith(goal))) {
+                    conditions.add("요청 맥락: " + goal);
+                }
+            }
+            slots.get(Slot.GOAL).clear();
+            slots.get(Slot.GOAL).add("목적: " + details.purpose());
+            audience.forEach(goal -> slots.get(Slot.GOAL).add("대상: " + goal));
+        }
         if (structured && enrich) {
             if (!hasExplicitDetail(cleaned)) {
                 slots.get(Slot.CONSTRAINT).add(CONCISE);
@@ -205,14 +222,16 @@ public final class PromptRules {
     }
 
     private enum Intent {
-        ANALYSIS_DEBUG("구성: 1) 발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"),
-        COMPARISON_DECISION(RANKED_OPTIONS),
-        SUMMARY_EXTRACT("구성: 핵심 요약 불릿 포인트 (최대 5개 항목)"),
-        GENERATION_DRAFT("구성: 즉시 활용 가능한 초안 1건 (핵심 전달 사항 3~4문장 이내)");
+        ANALYSIS_DEBUG("원인 분석 및 해결 방안 도출", "구성: 1) 발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"),
+        COMPARISON_DECISION("비교 및 추천", RANKED_OPTIONS),
+        SUMMARY_EXTRACT("핵심 요약", "구성: 핵심 요약 불릿 포인트 (최대 5개 항목)"),
+        GENERATION_DRAFT("초안 작성", "구성: 즉시 활용 가능한 초안 1건 (핵심 전달 사항 3~4문장 이내)");
 
+        private final String title;
         private final String format;
 
-        Intent(String format) {
+        Intent(String title, String format) {
+            this.title = title;
             this.format = format;
         }
     }
