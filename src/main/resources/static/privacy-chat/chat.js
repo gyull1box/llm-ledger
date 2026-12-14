@@ -19,7 +19,6 @@ const settlementAmounts = byId("settlement-amounts");
 const creditFormatter = new Intl.NumberFormat("ko-KR");
 const choices = new Map();
 let pending = null;
-let pendingDocument = null;
 let busy = false;
 let settlementCheck = null;
 
@@ -88,14 +87,13 @@ async function showSettlement(request) {
 }
 
 function updateControls() {
-  const draftLocked = busy || pending !== null || pendingDocument !== null;
+  const draftLocked = busy || pending !== null;
   for (const field of fields) {
     field.disabled = draftLocked;
   }
   byId("send").disabled = draftLocked;
-  byId("document-preview").disabled = draftLocked;
   byId("load-example").disabled = draftLocked;
-  for (const id of ["edit-masked", "edit", "cancel", "use-document", "discard-document"]) {
+  for (const id of ["edit-masked", "edit", "cancel"]) {
     byId(id).disabled = busy;
   }
   byId("approve").disabled = busy || [...choices.values()].some(({ mode }) => mode.value !== "keep");
@@ -263,13 +261,13 @@ async function execute(request, approvalId, reviewOnly = false) {
 }
 
 byId("load-example").addEventListener("click", () => {
-  byId("prompt").value = "집에 가고 싶다. 빨리 가고 싶다. 오후 5시에 퇴근인데 여긴 방배카페골목이고 집은 길음역임. 어떻게 해야 가장 빨리 갈 수 있나";
+  byId("prompt").value = "아 진짜 왜 이러지? 지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요. AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.";
   byId("prompt").focus();
 });
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (busy || pending || pendingDocument !== null) return;
+  if (busy || pending) return;
   if (!globalThis.crypto?.randomUUID) {
     status.textContent = "HTTPS 또는 localhost에서 페이지를 열어 주세요.";
     return;
@@ -324,60 +322,3 @@ byId("edit-masked").addEventListener("click", () => {
 });
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
 byId("cancel").addEventListener("click", () => returnToDraft("모델 호출을 취소했습니다."));
-
-byId("document-preview").addEventListener("click", async () => {
-  if (busy || pending || pendingDocument !== null) return;
-  if (!byId("user").reportValidity() || !byId("prompt").reportValidity()) return;
-  const text = byId("prompt").value;
-  const token = byId("token").value.trim();
-  busy = true;
-  updateControls();
-  clearResult();
-  status.textContent = "로컬 모델에서 문서의 식별 단서를 검토하고 있습니다.";
-  try {
-    const headers = new Headers({
-      "Content-Type": "application/json",
-      "X-User-Id": byId("user").value.trim(),
-    });
-    if (token) headers.set("Authorization", "Bearer " + token);
-    const response = await fetch("../../v1/chat/privacy/document-preview", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ text }),
-      cache: "no-store",
-      redirect: "error",
-    });
-    if (!response.ok) {
-      status.textContent = response.status === 503
-        ? "로컬 검토를 완료하지 못했습니다. Ollama 실행 상태와 모델 설치를 확인하세요."
-        : `문서 검토 요청에 실패했습니다. HTTP ${response.status}`;
-      return;
-    }
-    pendingDocument = (await response.json()).text;
-    byId("document-text").textContent = pendingDocument;
-    byId("document-review").hidden = false;
-    status.textContent = pendingDocument === text
-      ? "검토에서 치환할 표현을 찾지 못했습니다. 메시지를 확인해 주세요."
-      : "제안된 문서를 확인한 뒤 메시지에 적용할 수 있습니다.";
-    byId("document-text").focus();
-  } catch {
-    status.textContent = "문서 검토 결과를 확인하지 못했습니다.";
-  } finally {
-    busy = false;
-    updateControls();
-  }
-});
-
-function closeDocumentReview(apply) {
-  if (busy || pendingDocument === null) return;
-  if (apply) byId("prompt").value = pendingDocument;
-  pendingDocument = null;
-  byId("document-text").textContent = "";
-  byId("document-review").hidden = true;
-  status.textContent = apply ? "제안을 적용했습니다. 메시지를 확인하고 요청 검토를 누르세요." : "문서 검토를 취소했습니다.";
-  updateControls();
-  byId("prompt").focus();
-}
-
-byId("use-document").addEventListener("click", () => closeDocumentReview(true));
-byId("discard-document").addEventListener("click", () => closeDocumentReview(false));

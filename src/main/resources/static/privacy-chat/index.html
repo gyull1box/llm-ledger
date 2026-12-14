@@ -16,9 +16,9 @@
     </header>
 
     <div class="button-guide" aria-label="버튼 안내">
-      <div><strong>요청 검토</strong><p>프롬프트를 구조화하고, 민감정보와 예상 최대 크레딧을 확인합니다.</p></div>
-      <div><strong>로컬 문서 검토</strong><p>문서의 민감정보를 로컬 모델로 찾아 마스킹 제안을 보여줍니다.</p></div>
-      <div><strong>승인 후 실행</strong><p>검토한 프롬프트를 실행하고 실제 청구액과 반환액을 확인합니다.</p></div>
+      <p><strong>예시 불러오기</strong> WebFlux SSE 중복 환불 요청을 입력란에 넣습니다.</p>
+      <p><strong>요청 검토</strong> 프롬프트를 구조화하고, 민감정보와 예상 최대 크레딧을 확인합니다.</p>
+      <p><strong>승인 후 실행</strong> 검토한 프롬프트를 실행하고 실제 청구액과 반환액을 확인합니다.</p>
     </div>
 
     <div class="workspace">
@@ -34,7 +34,6 @@
         <div class="actions submit-actions">
           <button id="send" type="submit">요청 검토</button>
           <button id="load-example" class="secondary" type="button">예시 불러오기</button>
-          <button id="document-preview" class="secondary" type="button">로컬 문서 검토</button>
         </div>
       </form>
 
@@ -56,14 +55,6 @@
             <button id="edit-masked" class="secondary" type="button">가명본 편집</button>
             <button id="edit" class="secondary" type="button">메시지 수정</button>
             <button id="cancel" class="secondary" type="button">취소</button>
-          </div>
-        </div>
-        <div id="document-review" hidden>
-          <h3>문서 가명 처리 제안</h3>
-          <pre id="document-text" tabindex="0"></pre>
-          <div class="actions">
-            <button id="use-document" type="button">메시지에 적용</button>
-            <button id="discard-document" class="secondary" type="button">취소</button>
           </div>
         </div>
         <pre id="answer" tabindex="0" hidden></pre>

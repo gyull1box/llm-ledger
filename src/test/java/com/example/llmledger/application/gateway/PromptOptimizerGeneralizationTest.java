@@ -18,7 +18,7 @@ class PromptOptimizerGeneralizationTest {
                 "정중하게", "즉시 활용 가능한 초안 1건"}) {
             assertTrue(result.contains(part), result);
         }
-        for (String removed : new String[] {"안녕하세요", "너무 급해서요", "감사합니다", "김철수", "010-9876-5432"}) {
+        for (String removed : new String[] {"안녕하세요", "너무 급해서요", "감사합니다", "김철수", "010-9876-5432", "110-123-456789"}) {
             assertFalse(result.contains(removed), result);
         }
     }
@@ -39,7 +39,7 @@ class PromptOptimizerGeneralizationTest {
     void keepsCommuteConditionsAndAddsRankedComparison() {
         var result = optimize("집에 가고 싶다. 빨리 가고 싶다. 오후 5시에 퇴근인데 여긴 방배카페골목이고 집은 길음역임. "
             + "어떻게 해야 가장 빨리 갈 수 있나");
-        for (String part : new String[] {"방배카페골목", "길음역", "오후 5시", "퇴근 시간대", "교통 정체", "최대 3개 안"}) {
+        for (String part : new String[] {"방배카페골목", "길음역", "오후 5시", "퇴근 시간대", "교통 정체", "최대 3개 안", "불필요한 서론 없이 핵심 결론만 간결하게 제시"}) {
             assertTrue(result.contains(part), result);
         }
         assertFalse(result.contains("싶다"), result);
