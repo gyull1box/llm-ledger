@@ -8,7 +8,12 @@
 
 ## 로컬 실행
 
-Git, JDK 25, Docker Compose가 필요하다. **시연 화면의 요청 검토는 기본 구성으로 실행**된다. 별도로 로컬 문서 검토 API를 사용하려면 Ollama와 모델을 준비한다.
+Git, JDK 25, Docker Compose가 필요하다. 기본 구성에서 **시연 화면의 요청 검토와 `POST /v1/chat/analyze`는 Ollama 없이 실행**된다. Java 규칙과 로컬 토크나이저로 진단하고, 승인한 채팅은 WireMock으로 실행한다. Ollama가 필요한 기능은 아래 표에서 확인할 수 있다.
+
+| 기능 | Ollama 모델 | 활성화 방법 |
+| --- | --- | --- |
+| 로컬 문서의 간접 식별 단서 검토 | `qwen2.5:7b` | [로컬 문서 검토 API](#3-선택-사항--로컬-문서-검토-api) 호출 |
+| `gateway` 채팅 폴백과 응답 캐시 임베딩 | 폴백 `qwen2.5:0.5b`, 임베딩 `nomic-embed-text` | [Spring `ollama` 프로필](#선택-사항--ollama-폴백과-임베딩) 활성화 |
 
 ### 1. 프로젝트와 테스트 계정 준비
 
@@ -30,9 +35,9 @@ docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_cre
 
 `고객명: 홍길동, 결제액 125,000원을 요약해 줘.`를 보내면 `고객명: <NAME_1>`과 원래 결제액을 확인할 수 있다. 그대로 보내려면 **가명 처리 후 실행**을 누른다.
 
-**요청 검토**를 누르면 마스킹 미리보기와 예상 최대 크레딧을 표시한다. 검토 단계에서는 모델을 호출하거나 크레딧을 확보하지 않는다. **가명 처리 후 실행** 또는 **승인 후 실행**을 누르면 실행하고, 미사용 크레딧은 반환한다. 결과 패널에는 실행에 사용한 최적화 프롬프트와 사용 가능 잔액을 표시하고, 가로 막대에는 이 요청에서 확보한 크레딧의 청구·반환 비율을 표시한다.
+**요청 검토**를 누르면 메시지 카드의 버튼 아래에 원본 예상 비용이 표시되고, 결과 카드에서 최적화된 프롬프트, 옵션별 예상 비용, 절감 크레딧과 절감률을 확인할 수 있다. 비교 표의 금액은 예시 카탈로그 단가로 계산하며, `gateway` 시연의 예상 홀딩액은 별도로 표시한다. 검토 단계에서는 모델을 호출하거나 크레딧을 확보하지 않는다. **가명 처리 후 실행** 또는 **승인 후 실행**을 누르면 실행하고, 미사용 크레딧은 반환한다.
 
-**민감정보 항목별 처리**를 열면 각 항목을 가명으로 유지하거나 제외하거나, 확인 결과 같은 대체 정보를 입력할 수 있다. **가명본 편집**으로 선택 사항을 메시지에 적용한 뒤 **요청 검토**를 눌러 다시 검사하고 실행한다. **메시지 수정**은 원문으로 돌아가고, **취소**는 실행을 중단한다. 기본 구성의 답변은 WireMock 테스트 응답이다.
+**민감정보 항목별 처리**를 열면 각 항목을 가명으로 유지하거나 제외하거나, 확인 결과 같은 대체 정보를 입력할 수 있다. **가명본 편집**으로 선택 사항을 메시지에 적용한 뒤 **요청 검토**를 눌러 다시 검사하고 실행한다. 메시지 입력란의 내용을 바꾸면 이전 검토 결과와 승인이 자동으로 취소된다. **메시지 수정**으로 입력란에 다시 초점을 둘 수도 있다. 기본 구성의 답변은 WireMock 테스트 응답이다.
 
 계좌 대조나 본인 확인이 필요한 작업은 내부에서 먼저 확인한 뒤, 해당 항목의 **내부 확인 결과**에서 실제 상태를 선택한다. 예를 들어 계좌번호 대신 `내부 대조 결과 일치`를 적용하고 결제액은 그대로 보낸다. 승인 만료 시각은 미리보기에서 확인할 수 있다. 5분이 지난 뒤 실행을 누르면 새 미리보기가 표시된다.
 
@@ -44,17 +49,24 @@ docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_cre
 
 ```powershell
 docker compose --profile ollama up -d ollama
-docker compose exec ollama ollama pull qwen2.5:7b
+docker compose --profile ollama exec ollama ollama pull qwen2.5:7b
 Invoke-RestMethod http://127.0.0.1:11434/api/tags
 ```
 
 이미 [Ollama](https://ollama.com/download)를 설치해 실행 중이면 위 Compose 명령 대신 `ollama pull qwen2.5:7b`를 실행한 뒤 같은 주소에서 모델 목록을 확인한다. 두 방식 모두 `127.0.0.1:11434`를 사용하므로 하나만 실행한다.
 
-모델을 설치한 뒤 문서 검토 API를 사용할 수 있다. POST /v1/chat/privacy/document-preview에 X-User-Id 헤더와 text 필드가 있는 JSON 본문을 보낸다. 시연 화면의 요청 검토는 기본 규칙으로 마스킹과 견적을 한 번에 표시한다.
+모델을 준비한 뒤, 게이트웨이가 실행 중인 터미널과 별도의 PowerShell 창에서 문서 검토를 요청한다.
 
-문서 검토에는 Spring의 `ollama` 프로필이 필요 없다. 다른 로컬 검토 모델을 쓰려면 `GATEWAY_PRIVACY_DOCUMENT_MODEL`에 내려받은 모델명을 지정하고 게이트웨이를 재시작한다.
+```powershell
+$body = @{ text = '고객명: 홍길동. 125,000원 결제 상담 기록을 검토해 줘.' } | ConvertTo-Json -Compress
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/v1/chat/privacy/document-preview `
+    -Headers @{ 'X-User-Id' = '00000000-0000-4000-8000-000000000002' } `
+    -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
 
-화면에서 크레딧이 부족하다고 나오면 테스트 계정의 기존 잔액을 확인한다. 문서 검토에서 `503`이 나오면 Ollama가 실행 중인지, 모델 목록에 설정한 모델이 있는지 확인한다.
+응답의 `text`에서 가명 처리된 문서를 확인한다. 게이트웨이는 Java 규칙으로 탐지한 직접 식별자를 먼저 가린 뒤, 로컬 Ollama에서 간접 식별 단서 후보를 찾는다. 문서 검토는 기본 Spring 구성에서도 호출할 수 있으며 채팅 실행이나 크레딧 홀딩 없이 처리된다.
+
+다른 로컬 모델을 쓰려면 게이트웨이에 `GATEWAY_PRIVACY_DOCUMENT_MODEL`을 지정하고 재시작한다. 문서 검토는 고정된 루프백 주소 `127.0.0.1:11434`를 사용한다. `503`이 나오면 `/api/tags`에서 Ollama 실행 상태와 설정한 모델의 설치 여부를 확인한다.
 
 설치한 기본 모델로 이름·연락처의 치환과 금액·날짜·성과 지표 보존을 확인하려면, 프로젝트 폴더에서 합성 데이터 검증을 실행한다.
 
@@ -160,7 +172,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/v1/chat/analyze `
     -Body ([Text.Encoding]::UTF8.GetBytes($body))
 ```
 
-응답의 `quoteId`와 구조화 프롬프트, 피드백, 토큰 상한 및 추정 절감량을 확인한다. 견적은 Redis에 300초 동안 저장된다. 유사 이력 경고는 최근 하루 동안의 만료되지 않은 사용자별 기본 로컬 해시 캐시를 조회한다. Ollama 프로필에서도 진단은 로컬 해시를 사용하므로 Ollama 벡터로 생성한 캐시 항목은 이 조회에 포함되지 않는다. 승인 실행은 아래 모델 견적 선택 예제를 사용한다.
+응답의 `quoteId`와 구조화 프롬프트, 피드백, 토큰 상한 및 추정 절감량을 확인한다. 코드 펜스가 있는 입력은 자연어 부분을 정리하고 원본 코드 블록을 `### 대상 코드`에 원래 순서대로 넣는다. 이미 명확한 단문이거나 구조화하면 예상 비용이 늘어나는 경우에는 원래 입력과 출력 상한을 유지하며 `ALREADY_OPTIMIZED`를 반환한다. 견적은 Redis에 300초 동안 저장된다. 유사 이력 경고는 최근 하루 동안의 만료되지 않은 사용자별 로컬 해시 캐시를 조회한다. 이 범위는 Ollama 프로필을 켜도 동일하다. 승인 실행은 아래 모델 견적 선택 예제를 사용한다.
 
 
 ## SSE 수신 확인 정산
@@ -270,15 +282,20 @@ com.example.llmledger
 
 ## 선택 사항 · Ollama 폴백과 임베딩
 
-채팅 폴백과 캐시 임베딩까지 Ollama로 실행하려면 별도 모델 두 개를 추가한다. 아래는 Compose의 Ollama를 사용하는 예다. 네이티브 Ollama를 실행 중이면 컨테이너 시작을 건너뛰고 `ollama pull`로 모델을 내려받는다.
+Compose의 `--profile ollama`는 Ollama 컨테이너를 실행한다. Spring의 `ollama` 프로필은 `gateway` 모델의 폴백과 응답 캐시 임베딩을 Ollama로 변경한다. 카탈로그에 등록된 모델의 폴백은 각 공급자의 실행 계획을 따르며, 캐시가 활성화된 요청은 같은 임베딩 설정을 사용한다.
+
+아래는 Compose로 Ollama를 실행하는 예다. 네이티브 Ollama를 실행 중이면 컨테이너 시작을 건너뛰고 `ollama pull`로 두 모델을 내려받는다. 기존 게이트웨이가 실행 중이면 종료한 뒤 프로필을 적용해 시작한다.
 
 ```powershell
 docker compose --profile ollama up -d ollama
-docker compose exec ollama ollama pull qwen2.5:0.5b
-docker compose exec ollama ollama pull nomic-embed-text
+docker compose --profile ollama exec ollama ollama pull qwen2.5:0.5b
+docker compose --profile ollama exec ollama ollama pull nomic-embed-text
+Invoke-RestMethod http://127.0.0.1:11434/api/tags
 $env:SPRING_PROFILES_ACTIVE='ollama'
 .\gradlew.bat bootRun
 ```
+
+폴백과 임베딩이 사용할 주소는 `OLLAMA_BASE_URL`로, 모델은 각각 `OLLAMA_CHAT_MODEL`과 `GATEWAY_EMBEDDING_MODEL`로 바꿀 수 있다. 기본 구성으로 돌아가려면 게이트웨이를 종료하고 같은 PowerShell 창에서 `Remove-Item Env:SPRING_PROFILES_ACTIVE`를 실행한 뒤 다시 시작한다.
 
 ## 초기 스키마
 
@@ -395,15 +412,15 @@ docker compose up -d --wait wiremock
 
 ## 모델 견적 선택 및 실행
 
-`POST /v1/chat/analyze`에 기존 필드와 함께 `model`을 보내면 `complexity`, `recommendedOptionId`, `recommendations`가 추가된다. 예를 들어 `{"prompt":"회의록을 요약해줘.","max_tokens":100,"model":"claude-3-7-sonnet"}`은 낮은 복잡도에서 `OPT_1_MODEL_AND_PROMPT`로 Haiku를 제안한다. 가격은 통합 정수 크레딧 단위다. `plan.estimatedCredits`는 허용된 폴백까지 고려한 홀딩 상한이다.
+`POST /v1/chat/analyze`에 카탈로그의 `model`을 보내면 `complexity`, `recommendedOptionId`, `recommendations`, `costComparison`이 추가된다. 예를 들어 `{"prompt":"안녕하세요! 회의 내용을 요약해줘.","max_tokens":800,"model":"claude-3-7-sonnet"}`에서 낮은 복잡도와 비용 기준을 충족하면 `OPT_1_MODEL_AND_PROMPT`로 Haiku를 제안한다. `costComparison`은 원본과 옵션별 입력·출력 예상 비용을 USD와 크레딧으로 표시하며 절감 크레딧, 절감률, 절감 근거를 포함한다. `plan.estimatedCredits`는 허용된 폴백까지 고려한 홀딩 상한이다.
 
 실행 요청은 원본 모델, 원본 사용자 메시지 하나와 원래의 `max_tokens`를 보내고, 응답에서 받은 `quoteId`와 `selectedOptionId`를 추가한다.
 
 ```json
 {
   "model": "claude-3-7-sonnet",
-  "messages": [{"role": "user", "content": "회의록을 요약해줘."}],
-  "max_tokens": 100,
+  "messages": [{"role": "user", "content": "안녕하세요! 회의 내용을 요약해줘."}],
+  "max_tokens": 800,
   "stream": true,
   "quoteId": "견적 응답의 UUID",
   "selectedOptionId": "OPT_1_MODEL_AND_PROMPT"
