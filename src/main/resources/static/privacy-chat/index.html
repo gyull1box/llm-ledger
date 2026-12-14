@@ -16,8 +16,8 @@
     </header>
 
     <div class="button-guide" aria-label="버튼 안내">
-      <p><strong>예시 불러오기</strong> WebFlux SSE 중복 환불 요청을 입력란에 넣습니다.</p>
-      <p><strong>요청 검토</strong> 프롬프트를 구조화하고, 민감정보와 예상 최대 크레딧을 확인합니다.</p>
+      <p><strong>예시 불러오기</strong> 지정된 WebFlux SSE 중복 환불 요청을 입력란에 넣습니다.</p>
+      <p><strong>요청 검토</strong> 구조화된 프롬프트와 민감정보를 확인하고, 검토 전후 예상 비용을 비교합니다.</p>
       <p><strong>승인 후 실행</strong> 검토한 프롬프트를 실행하고 실제 청구액과 반환액을 확인합니다.</p>
     </div>
 
@@ -34,7 +34,12 @@
         <div class="actions submit-actions">
           <button id="send" type="submit">요청 검토</button>
           <button id="load-example" class="secondary" type="button">예시 불러오기</button>
-          <button id="load-cost-example" class="secondary" type="button">비용 비교 예시</button>
+          <button id="load-cost-example" class="secondary" type="button">비용 절감 예시</button>
+        </div>
+        <div id="baseline-cost" class="baseline-cost" hidden>
+          <h3>검토 전 예상 비용</h3>
+          <p id="baseline-total"></p>
+          <p id="baseline-detail" class="comparison-note"></p>
         </div>
       </form>
 
@@ -46,10 +51,10 @@
           <p id="approval-expiry" hidden>승인 만료 시각 <time id="approval-expiry-time"></time></p>
           <p id="estimated-hold" hidden></p>
           <div id="cost-comparison" hidden>
-            <h3>옵션별 예상 비용</h3>
+            <h3>검토 후 예상 비용</h3>
             <p class="comparison-note">카탈로그 예시 단가 기준입니다. 승인 후 실행에는 위의 데모 홀딩 크레딧이 적용됩니다.</p>
             <div class="comparison-table-wrap">
-              <table aria-label="원본과 최적화 옵션의 예상 비용">
+              <table aria-label="최적화 옵션의 예상 비용">
                 <thead><tr><th scope="col">실행 옵션</th><th scope="col">입력</th><th scope="col">출력 상한</th><th scope="col">합계</th></tr></thead>
                 <tbody id="cost-options"></tbody>
               </table>

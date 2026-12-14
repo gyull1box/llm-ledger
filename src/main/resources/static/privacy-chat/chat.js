@@ -181,25 +181,32 @@ function showChoices(items) {
 
 function renderCostComparison(comparison) {
   const section = byId("cost-comparison");
+  const baselineSection = byId("baseline-cost");
   const rows = byId("cost-options");
   rows.replaceChildren();
   section.hidden = !comparison;
+  baselineSection.hidden = !comparison;
+  byId("baseline-total").textContent = "";
+  byId("baseline-detail").textContent = "";
   if (!comparison) return;
 
   const usd = new Intl.NumberFormat("en-US", {
     style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 9,
   });
-  const options = [
-    { label: "원본 기준", estimate: comparison.baselineOriginal },
-    ...comparison.options.map((option) => ({
-      ...option, label: option.optionId === "OPT_1_MODEL_AND_PROMPT" ? "OPT_1 · 모델 + 프롬프트" : "OPT_2 · 프롬프트",
-    })),
-  ];
-  for (const { label, estimate, savingBreakdown, savedCredits, savingRate } of options) {
+  const credits = (value) => creditFormatter.format(value) + " 크레딧";
+  const baseline = comparison.baselineOriginal;
+  byId("baseline-total").textContent = credits(baseline.totalEstimatedCredits)
+    + " · " + usd.format(baseline.totalEstimatedCostUSD) + " · " + baseline.model;
+  byId("baseline-detail").textContent =
+    "입력 " + creditFormatter.format(baseline.inputTokens) + " 토큰 (" + credits(baseline.inputEstimatedCredits)
+    + ") · 출력 상한 " + creditFormatter.format(baseline.outputTokens) + " 토큰 ("
+    + credits(baseline.outputEstimatedCredits) + ")";
+
+  for (const { optionId, estimate, savingBreakdown, savedCredits, savingRate } of comparison.options) {
     const row = rows.insertRow();
     const heading = document.createElement("th");
     heading.scope = "row";
-    heading.textContent = label;
+    heading.textContent = optionId === "OPT_1_MODEL_AND_PROMPT" ? "OPT_1 · 모델 + 프롬프트" : "OPT_2 · 프롬프트";
     row.append(heading);
     if (estimate) {
       const model = document.createElement("small");
@@ -230,8 +237,13 @@ function renderCostComparison(comparison) {
       if (estimate) {
         const savings = document.createElement("span");
         savings.className = "cost-savings";
-        savings.textContent = creditFormatter.format(savedCredits) + " 크레딧 절감 (" + savingRate + ") · ";
-        cell.append(savings);
+        const previous = baseline.totalEstimatedCredits;
+        const current = estimate.totalEstimatedCredits;
+        const outcome = savedCredits > 0 ? credits(savedCredits) + " 절감 (" + savingRate + ")"
+          : current > previous ? credits(current - previous) + " 증가 (절감 " + savingRate + ")"
+          : "비용 변화 없음 (절감 " + savingRate + ")";
+        savings.textContent = credits(previous) + " → " + credits(current) + " · " + outcome;
+        cell.append(savings, document.createElement("br"));
       }
       cell.append(savingBreakdown);
     }
