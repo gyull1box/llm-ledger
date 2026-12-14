@@ -531,3 +531,7 @@ k6 run --quiet load-tests/concurrency.js &&
 Anthropic에는 워크스페이스에 연결된 키를 사용한다. 공급자가 지원하는 모델 ID와 계약 단가를 배포용 `gateway.model-pricing`에 별도로 등록하고 해당 모델로 `/v1/chat/completions`를 호출한다. 기본 카탈로그는 테스트 단가이며, Claude 3.7 Sonnet과 Claude 3.5 Haiku 항목은 로컬 스텁용이다. [Claude 모델 지원 중단 안내](https://platform.claude.com/docs/ko/about-claude/model-deprecations)
 
 처음 연결을 확인할 때는 `"cache": false`를 지정한다. 공유 서버에는 호출 프로젝트 인증도 활성화한다. 실 API 요청에는 공급자 요금이 발생할 수 있다.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
