@@ -10,7 +10,7 @@ import java.util.stream.Stream;
 final class PromptDetails {
     private static final String TECHNOLOGY = "Spring WebFlux|WebFlux|Spring Boot|Lua Script|AtomicBoolean|PostgreSQL|"
         + "Testcontainers|WireMock|Resilience4j|Kubernetes|JavaScript|TypeScript|pgvector|Gradle|R2DBC|"
-        + "Redis(?: Cluster)?|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|JDBC|SQL";
+        + "Redis(?: Cluster| Streams?)?|Kafka|Reactor|Docker|Netty|Python|Java(?: [0-9]{1,2})?|SSE|JDBC|SQL";
     private static final Pattern STACK = Pattern.compile("(?i)(?<![A-Za-z0-9_])(?:" + TECHNOLOGY + ")(?![A-Za-z0-9_])");
     private static final String TARGET_WORD = "[A-Za-z][A-Za-z0-9_+-]*(?:\\.[A-Za-z0-9_+-]+)*";
     private static final String TARGET = TARGET_WORD + "(?: " + TARGET_WORD + "){0,2}";
@@ -19,10 +19,15 @@ final class PromptDetails {
         "(?i)(?<first>" + TARGET + ")\\s*(?:vs\\.?\\s+|[을를이가]?\\s*" + CHOOSE + "\\s*)(?<second>" + TARGET + ")");
     private static final Pattern JOINED_COMPARISON = Pattern.compile(
         "(?<first>" + TARGET + ")[와과]\\s*(?<second>" + TARGET + ")"
-            + "(?=\\s*(?:(?:간|사이)의?|[의을를])?\\s*(?:차이|비교|장단점|중\\s*어떤|[을를이가]?\\s*" + CHOOSE + "))");
+            + "(?=\\s*(?:(?:간|사이)의?|[의을를])?\\s*(?:차이|비교|장단점|중(?:에서|에|\\s*어떤)|[을를이가]?\\s*" + CHOOSE + "))");
     private static final Pattern APPROACH_COMPARISON = Pattern.compile(
         "(?<first>" + TARGET + ")\\s*방식(?:이랑|과|와)\\s+(?<second>[A-Za-z0-9가-힣 ]{2,48}?)\\s*방식"
             + "(?=의?\\s*(?:장단점|비교|차이|중에))");
+    private static final Pattern COMPARISON_USE = Pattern.compile(
+        "중(?:에서|에)\\s+(?<use>[^.!?\\r\\n]{2,80}?)(?:으?로)\\s+어떤\\s*(?:걸|것을|게)");
+    private static final Pattern COMPARISON_CRITERIA = Pattern.compile(
+        "(?:^|[,，]\\s*|(?:좋을지|나을지)\\s+)(?<criteria>[^.!?\\r\\n]{2,60}?)\\s*"
+            + "(?:관점에서|기준으로)\\s*(?:비교|장단점|차이)");
     private static final Pattern ARCHITECTURE_REQUEST = Pattern.compile("설계|아키텍처|코드\\s*작성|구현|패턴");
     private static final Pattern DESIGN_WITH_DELIVERABLE = Pattern.compile(
         "(?<context>.+?)[을를]\\s*(?:보장|확보|유지)하기\\s*위한\\s+(?<design>.+?)\\s+아키텍처를?\\s*설계"
@@ -38,7 +43,14 @@ final class PromptDetails {
     private static final Pattern CONNECTOR = Pattern.compile("^(?:(?:지금|근데|아\\s*그리고|방금)[,，]?\\s+)+");
     private static final Pattern REQUEST_ENDING = Pattern.compile(
         "\\s*(?:좀\\s*)?(?:(?:알려|만들어)\\s*(?:줘(?:요)?|주세요)|써\\s*주세요|추천해\\s*(?:줘(?:요)?|주세요)"
-            + "|부탁\\s*드릴게요|해\\s*(?:줘(?:요)?|주세요)|부탁드립니다)[.!?。！？]*$");
+            + "|부탁\\s*(?:드릴게요|드려요|드립니다)|해\\s*(?:줘(?:요)?|주세요))[.!?。！？]*$");
+    private static final Pattern OUTPUT_DIRECTIVE = Pattern.compile(
+        "(?<![가-힣A-Za-z0-9])(?:표|테이블|리스트|불릿|목록|코드|JSON|CSV|마크다운)(?:\\s*형식)?(?:으?로|만)\\s*"
+            + "(?:(?:깔끔하게|간결하게)\\s+)?(?:정리|요약|출력|작성|제공|응답)해\\s*"
+            + "(?:줘(?:요)?|주세요)[.!?。！？]*$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern WORRY_ENDING = Pattern.compile("(?:까|(?<=(?:충돌|누락|실패|장애|지연))[이가])?"
+        + "\\s*걱정(?:이에요|입니다|돼요)[.!?。！？]*$");
+    private static final Pattern ACTION_PARTICLE = Pattern.compile("(?<action>포함|반영|추가|제외|검토)[을를]$");
     private static final Pattern CLAUSES = Pattern.compile("[,，]\\s*|(?<=(?:인데|해서|돼서|하면|으면|할 때))\\s+");
     private static final Pattern PURPOSE_TAIL = Pattern.compile("의?\\s+(?:요약|정리|추천|작성|분석|원인[을이]?)$");
     private static final Pattern SLOT_LABEL = Pattern.compile("^[가-힣 ]{1,12}:\\s*");
@@ -65,7 +77,15 @@ final class PromptDetails {
     private PromptDetails() {}
 
     static boolean hasTechnicalDetails(String text) {
-        return STACK.matcher(text).find() || DIRECT_COMPARISON.matcher(text).find() || JOINED_COMPARISON.matcher(text).find();
+        return STACK.matcher(text).find() || hasNamedComparison(text);
+    }
+
+    static boolean hasNamedComparison(String text) {
+        return comparisonPatterns().anyMatch(pattern -> pattern.matcher(text).find());
+    }
+
+    private static Stream<Pattern> comparisonPatterns() {
+        return Stream.of(DIRECT_COMPARISON, JOINED_COMPARISON, APPROACH_COMPARISON);
     }
 
     static boolean requestsArchitecture(String text) {
@@ -94,7 +114,7 @@ final class PromptDetails {
             constraints.add("기술 환경: " + String.join(", ", stack));
         }
 
-        var comparisons = Stream.of(DIRECT_COMPARISON, JOINED_COMPARISON, APPROACH_COMPARISON)
+        var comparisons = comparisonPatterns()
             .flatMap(pattern -> pattern.matcher(text).results())
             .map(match -> match.group("first") + " vs " + match.group("second").strip()).distinct().toList();
         boolean refundGuide = !architectureRequest && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))
@@ -165,6 +185,19 @@ final class PromptDetails {
         }
 
         String purpose = compactPurpose(goals, sentences, intentTitle);
+        if (!comparisons.isEmpty()) {
+            for (String sentence : sentences) {
+                var use = COMPARISON_USE.matcher(sentence);
+                var criteria = COMPARISON_CRITERIA.matcher(sentence);
+                if (criteria.find()) {
+                    constraints.add("비교 기준: " + criteria.group("criteria").strip());
+                    if (use.find() && intentTitle.equals("비교 및 추천") && hasNamedComparison(sentence)) {
+                        purpose = use.group("use").strip() + " 비교 및 추천";
+                        represented.add(sentence);
+                    }
+                }
+            }
+        }
         if (notice != null) {
             purpose = notice.purpose();
         } else if (architecture != null) {
@@ -200,8 +233,7 @@ final class PromptDetails {
             String approach = design.group("design");
             String deliverable = design.group("deliverable");
             String integration = context.replaceFirst("(?<=[A-Za-z])(?:와|과)\\s+(?=[A-Za-z].*\\s간\\s)", "-");
-            String labels = approach.replace(" 패턴", "").replaceAll("\\s+(?:및|와|과)\\s+", "·");
-            String purpose = integration + "을 위한 " + labels + " 아키텍처 설계 및 " + deliverable + " 작성";
+            String purpose = integration + " 아키텍처 설계 및 " + deliverable + " 작성";
             String scope = context + "(" + approach.replaceAll("\\s+(?:및|와|과)\\s+", ", ") + " 아키텍처) 및 " + deliverable;
             return new Architecture(purpose, scope, source);
         }
@@ -240,7 +272,16 @@ final class PromptDetails {
 
     private static String cleanClause(String sentence) {
         String content = CONNECTOR.matcher(sentence).replaceFirst("");
-        return REQUEST_ENDING.matcher(content).replaceFirst("").replaceFirst("[.!?。！？]+$", "").strip();
+        var output = OUTPUT_DIRECTIVE.matcher(content);
+        if (output.find()) {
+            return content.substring(0, output.start()).strip().replaceFirst("[을를]$", "");
+        }
+        content = WORRY_ENDING.matcher(content).replaceFirst(" 우려");
+        var ending = REQUEST_ENDING.matcher(content);
+        if (ending.find()) {
+            return ACTION_PARTICLE.matcher(content.substring(0, ending.start()).strip()).replaceFirst("${action}");
+        }
+        return content.replaceFirst("[.!?。！？]+$", "").strip();
     }
 
     record Details(String purpose, List<String> constraints, List<String> represented, boolean refundGuide) {}

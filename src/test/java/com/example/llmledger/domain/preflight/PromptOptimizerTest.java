@@ -59,7 +59,27 @@ class PromptOptimizerTest {
         assertTrue(optimizer.analyze("코드 에러의 원인을 알려줘. 재현 조건도 포함해줘.", 600)
             .prompt().contains("발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"));
         String explicit = optimizer.analyze("지난주 회의 자료를 표로 요약해줘. 취소된 안건은 제외해줘.", 600).prompt();
-        assertTrue(explicit.contains("표로 요약해줘."));
+        assertTrue(explicit.endsWith("### 3. 출력 형식\n- 형식: 표"));
+        assertFalse(explicit.contains("출력 요청:"));
+        assertFalse(explicit.contains("표로 요약해줘."));
         assertFalse(explicit.contains("최대 5개"));
+    }
+
+    @Test
+    void keepsOutputFormatOnlyInItsSectionAndUsesNominalConstraints() {
+        String input = "신규 결제 배포 체크리스트를 표로 정리해줘. 정기결제 작업이 겹치면 중복 청구가 걱정이에요. "
+            + "실패 시 재시도 기준 포함을 부탁드려요. 운영팀 검토 항목도 포함해줘. 너무 길지 않게 부탁드려요.";
+        String output = optimizer.analyze(input, 800).prompt();
+        String[] sections = output.split("\n\n### ");
+
+        assertEquals(3, sections.length, output);
+        assertTrue(sections[0].contains("신규 결제 배포 체크리스트"), output);
+        assertFalse(sections[0].contains("출력 요청"), output);
+        assertTrue(sections[1].contains("중복 청구"), output);
+        assertTrue(sections[1].contains("재시도 기준 포함"), output);
+        assertTrue(sections[1].contains("운영팀 검토 항목"), output);
+        assertTrue(sections[1].contains("- 분량 제한: 핵심 항목 10개 이내로 간결하게 요약"), output);
+        assertFalse(sections[1].matches("(?s).*(?:걱정이에요|부탁드려요|해줘|너무 길지 않게|포함을).*"), output);
+        assertEquals("3. 출력 형식\n- 형식: 표", sections[2]);
     }
 }

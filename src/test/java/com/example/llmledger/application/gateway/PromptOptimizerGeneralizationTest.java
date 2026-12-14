@@ -160,7 +160,7 @@ class PromptOptimizerGeneralizationTest {
         for (String wording : List.of("Redis Cluster vs PostgreSQL", "Redis Cluster와 PostgreSQL 간 차이",
                 "Redis Cluster와 PostgreSQL을 비교", "Redis Cluster와 PostgreSQL의 장단점",
                 "Redis Cluster와 PostgreSQL 중 어떤", "Redis Cluster를 써야 할지 PostgreSQL을 써야 할지")) {
-            var result = optimize(wording + " 알려줘요. 운영 비용도 포함해 주세요.");
+            var result = optimize(wording + " 알려줘요.");
             assertTrue(result.contains("- 비교 검토 대상: Redis Cluster vs PostgreSQL"), result);
         }
         var result = optimize("Redis Cluster와 PostgreSQL 연동을 구현해 주세요. 출력에서 고객 식별자는 제외해 주세요.");

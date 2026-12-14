@@ -74,7 +74,8 @@ class PromptAnalysisControllerTest {
         assertTrue(prompt.substring(purpose, constraints).contains("QA팀"));
         assertTrue(prompt.substring(purpose, constraints).contains("신규 고객 상담 AI"));
         assertTrue(prompt.substring(constraints, format).contains("기존 검색 인덱스 작업과의 충돌"));
-        assertTrue(prompt.substring(format).contains("핵심 10개 항목 이내"));
+        assertTrue(prompt.substring(constraints, format).contains("- 분량 제한: 핵심 항목 10개 이내로 간결하게 요약"));
+        assertEquals("### 3. 출력 형식\n- 형식: 표", prompt.substring(format));
         assertEquals(800, quote.optimizedMaxTokens());
         assertTrue(quote.estimate().savedTokens() > 0);
     }
@@ -142,20 +143,37 @@ class PromptAnalysisControllerTest {
     }
 
     @Test
-    void preservesTheCompleteArchitectureSentenceAndKeepsTheFlagship() {
+    void structuresTheCompleteArchitectureSentenceWithoutDuplicationAndKeepsTheFlagship() {
         String prompt = "다중 리전 환경에서 PostgreSQL과 Redis 간 데이터 정합성을 보장하기 위한 Transactional Outbox 패턴과 "
             + "멱등성 키 기반 중복 제거 아키텍처를 설계하고 핵심 시퀀스를 작성해 주세요.";
         var quote = meteredAnalysis(prompt, 800);
 
-        assertEquals(prompt, quote.structuredOptimizedPrompt());
-        assertTrue(types(quote).contains(FeedbackType.ALREADY_OPTIMIZED));
-        assertEquals(quote.estimate().originalInputTokens(), quote.estimate().optimizedInputTokens());
-        assertEquals(800, quote.optimizedMaxTokens());
-        assertEquals(quote.costComparison().baselineOriginal(), quote.costComparison().options().getLast().estimate());
+        String optimized = quote.structuredOptimizedPrompt();
+        assertTrue(optimized.contains("아키텍처 설계 및 핵심 시퀀스 작성"), optimized);
+        assertTrue(optimized.contains("Transactional Outbox 패턴"), optimized);
+        assertTrue(optimized.contains("멱등성 키 기반 중복 제거"), optimized);
+        assertFalse(optimized.contains(prompt));
+        assertFalse(optimized.contains("핵심 시퀀스를"));
+        assertTrue(types(quote).contains(FeedbackType.CONTEXT_REORDERED));
+        assertTrue(quote.costComparison().options().getLast().savedCredits() > 0);
         assertEquals(TaskComplexity.HIGH, quote.complexity());
         assertEquals(Id.OPT_2_PROMPT_ONLY, quote.recommendedOptionId());
         assertEquals("gpt-4o", quote.recommendations().get(1).plan().targetModel());
         assertFalse(quote.recommendations().getFirst().selectable());
+    }
+
+    @Test
+    void structuresTheSingleSentenceKafkaComparisonWithoutRaisingCost() {
+        String prompt = "Kafka와 Redis Stream 중에서 대용량 정산 이벤트 처리용 메시지 브로커로 어떤 걸 선택하는 게 좋을지 "
+            + "처리량과 유실 방지 관점에서 장단점 비교해줘.";
+        var quote = meteredAnalysis(prompt, 800);
+        String optimized = quote.structuredOptimizedPrompt();
+
+        assertTrue(optimized.contains("목적: 대용량 정산 이벤트 처리용 메시지 브로커 비교 및 추천"), optimized);
+        assertTrue(optimized.contains("비교 검토 대상: Kafka vs Redis Stream"), optimized);
+        assertTrue(optimized.contains("비교 기준: 처리량과 유실 방지"), optimized);
+        assertFalse(optimized.contains(prompt));
+        assertTrue(quote.costComparison().options().getLast().savedCredits() > 0);
     }
 
     @Test
