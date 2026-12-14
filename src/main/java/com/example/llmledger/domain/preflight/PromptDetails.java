@@ -24,9 +24,9 @@ final class PromptDetails {
         "(?<first>" + TARGET + ")\\s*방식(?:이랑|과|와)\\s+(?<second>[A-Za-z0-9가-힣 ]{2,48}?)\\s*방식"
             + "(?=의?\\s*(?:장단점|비교|차이|중에))");
     private static final Pattern ARCHITECTURE_REQUEST = Pattern.compile("설계|아키텍처|코드\\s*작성|구현|패턴");
-    private static final Pattern DESIGN_WITH_CODE = Pattern.compile(
-        "(?<context>.+?)[을를]\\s*(?:보장|확보|유지)하기\\s*위한\\s+(?<design>.+?)\\s+아키텍처\\s*설계"
-            + "\\s*(?:와|및)\\s*(?<code>.+?)\\s+코드[을를]?");
+    private static final Pattern DESIGN_WITH_DELIVERABLE = Pattern.compile(
+        "(?<context>.+?)[을를]\\s*(?:보장|확보|유지)하기\\s*위한\\s+(?<design>.+?)\\s+아키텍처를?\\s*설계"
+            + "\\s*(?:와|및|하고)\\s*(?<deliverable>.+?)[을를]?");
     private static final Pattern AUTHORING_ENDING = Pattern.compile("(?:\\s+(?:상세히|자세히|상세하게))?\\s*작성$");
     private static final Pattern REQUIRED_ENDING = Pattern.compile("\\s*(?:하는\\s*것이\\s*)?필수(?:예요|입니다)$");
     private static final Pattern INCLUDE_ENDING = Pattern.compile("\\s*꼭\\s*넣어야\\s*해(?:요)?$");
@@ -41,6 +41,7 @@ final class PromptDetails {
             + "|부탁\\s*드릴게요|해\\s*(?:줘(?:요)?|주세요)|부탁드립니다)[.!?。！？]*$");
     private static final Pattern CLAUSES = Pattern.compile("[,，]\\s*|(?<=(?:인데|해서|돼서|하면|으면|할 때))\\s+");
     private static final Pattern PURPOSE_TAIL = Pattern.compile("의?\\s+(?:요약|정리|추천|작성|분석|원인[을이]?)$");
+    private static final Pattern SLOT_LABEL = Pattern.compile("^[가-힣 ]{1,12}:\\s*");
     private static final Pattern AUXILIARY_REQUEST = Pattern.compile("(?:포함|반영|추가|제외)$");
     private static final Pattern INCIDENT_ENDING = Pattern.compile("(실패|발생|증가|감소)(?:해요|합니다|돼요|됩니다)$");
     private static final Pattern REFUND_PROBLEM = Pattern.compile(
@@ -190,21 +191,26 @@ final class PromptDetails {
         var source = sentences.stream().filter(PromptDetails::requestsArchitecture)
             .filter(sentence -> REQUEST_ENDING.matcher(sentence).find()).findFirst()
             .orElseGet(() -> sentences.stream().filter(PromptDetails::requestsArchitecture).findFirst().orElse(sentences.getFirst()));
-        String topic = AUTHORING_ENDING.matcher(cleanClause(source)).replaceFirst("").strip();
-        var design = DESIGN_WITH_CODE.matcher(topic);
+        String subject = cleanClause(source);
+        var authoring = AUTHORING_ENDING.matcher(subject);
+        String topic = authoring.find() ? subject.substring(0, authoring.start()).strip() : subject;
+        var design = DESIGN_WITH_DELIVERABLE.matcher(topic);
         if (design.matches()) {
             String context = design.group("context").replace("환경에서 ", "환경 ");
             String approach = design.group("design");
-            String code = design.group("code");
+            String deliverable = design.group("deliverable");
             String integration = context.replaceFirst("(?<=[A-Za-z])(?:와|과)\\s+(?=[A-Za-z].*\\s간\\s)", "-");
             String labels = approach.replace(" 패턴", "").replaceAll("\\s+(?:및|와|과)\\s+", "·");
-            String purpose = integration + "을 위한 " + labels + " 아키텍처 설계 및 " + code + " 코드 작성";
-            String scope = context + "(" + approach.replaceAll("\\s+(?:및|와|과)\\s+", ", ") + " 아키텍처) 및 " + code + " 코드";
+            String purpose = integration + "을 위한 " + labels + " 아키텍처 설계 및 " + deliverable + " 작성";
+            String scope = context + "(" + approach.replaceAll("\\s+(?:및|와|과)\\s+", ", ") + " 아키텍처) 및 " + deliverable;
             return new Architecture(purpose, scope, source);
         }
-        String subject = topic.replaceFirst("\\s*(?:아키텍처\\s*)?(?:설계|구현|코드|패턴)[을를]?\\s*$", "").strip();
-        String purpose = subject.isBlank() ? ARCHITECTURE_PURPOSE : subject + " " + ARCHITECTURE_PURPOSE;
-        return new Architecture(purpose, topic, source);
+        return new Architecture(ARCHITECTURE_PURPOSE, subject, source);
+    }
+
+    static String contentKey(String bullet) {
+        String content = SLOT_LABEL.matcher(bullet).replaceFirst("");
+        return requirement(content).replaceAll("\\s+", " ").strip();
     }
 
     static String requirement(String sentence) {

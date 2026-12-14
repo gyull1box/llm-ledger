@@ -10,6 +10,23 @@ class PromptOptimizerTest {
     private final PromptRules optimizer = new PromptRules();
 
     @Test
+    void structuresSeparateArchitectureRequirementsWithoutCopyingOrTruncatingThePurpose() {
+        String prompt = "다중 리전 환경에서 PostgreSQL과 Redis 간 데이터 정합성을 보장하기 위한 Transactional Outbox 패턴과 "
+            + "멱등성 키 기반 중복 제거 아키텍처를 설계하고 핵심 시퀀스를 작성해 주세요. "
+            + "이벤트 재처리 기준은 반드시 포함해 주세요.";
+        String optimized = optimizer.analyze(prompt, 800).prompt();
+        String[] sections = optimized.split("\n\n### ");
+
+        assertEquals(3, sections.length, optimized);
+        assertTrue(sections[0].contains("아키텍처 설계 및 핵심 시퀀스 작성"), optimized);
+        assertTrue(sections[1].contains("핵심 시퀀스\n"), optimized);
+        assertTrue(sections[1].contains("이벤트 재처리 기준"), optimized);
+        String purpose = sections[0].lines().skip(1).findFirst().orElseThrow().substring("- 목적: ".length());
+        assertFalse(sections[1].contains(purpose), optimized);
+        assertFalse(optimized.contains("핵심 시퀀스를"), optimized);
+    }
+
+    @Test
     void extractsCommuteIntentAndUsesTheRankedRouteTemplate() {
         String prompt = optimizer.analyze(
             "집에 가고 싶다. 빨리 가고 싶다. 오후 5시에 퇴근인데 여긴 방배카페골목이고 집은 길음역임. 어떻게 해야 가장 빨리 갈 수 있나",
@@ -37,9 +54,11 @@ class PromptOptimizerTest {
 
     @Test
     void selectsSummaryAndCodeFormatsButRespectsExplicitFormat() {
-        assertTrue(optimizer.analyze("안녕하세요. 지난주 회의 자료를 요약해줘.", 600).prompt().contains("최대 5개"));
-        assertTrue(optimizer.analyze("코드 에러의 원인을 알려줘.", 600).prompt().contains("발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"));
-        String explicit = optimizer.analyze("지난주 회의 자료를 표로 요약해줘.", 600).prompt();
+        assertTrue(optimizer.analyze("안녕하세요. 지난주 회의 자료를 요약해줘. 취소된 안건은 제외해줘.", 600)
+            .prompt().contains("최대 5개"));
+        assertTrue(optimizer.analyze("코드 에러의 원인을 알려줘. 재현 조건도 포함해줘.", 600)
+            .prompt().contains("발생 원인 요약 → 2) 대안별 트레이드오프 비교 → 3) 해결 코드/조치 방안"));
+        String explicit = optimizer.analyze("지난주 회의 자료를 표로 요약해줘. 취소된 안건은 제외해줘.", 600).prompt();
         assertTrue(explicit.contains("표로 요약해줘."));
         assertFalse(explicit.contains("최대 5개"));
     }

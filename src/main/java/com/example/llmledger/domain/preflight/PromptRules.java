@@ -51,6 +51,9 @@ public final class PromptRules {
     private static final String REQUEST_POLITENESS = "\\s*(?:줘(?:요)?|주세요|주실래요)[.!?。！？]*";
     private static final Pattern CLEAR_REQUEST = Pattern.compile(
         "(?<subject>.+?)\\s*(?:(?:요약|정리|번역|설명|계산)해|" + LOOKUP_VERB + ")" + REQUEST_POLITENESS + "$");
+    private static final Pattern COMPLETE_REQUEST = Pattern.compile(
+        "(?<subject>.+?)\\s*(?:(?:설계|구현|작성|분석|비교|추천|검토|점검|평가)"
+            + "(?:해" + REQUEST_POLITENESS + "|하(?:세요|십시오)[.!?。！？]*)|(?:알려|써)" + REQUEST_POLITENESS + ")$");
     private static final Pattern LOOKUP_REQUEST = Pattern.compile("(?:(?:" + LOOKUP_VERB + "|요약해|정리해)"
         + REQUEST_POLITENESS + "|(?:조회|검색|확인|요약)\\s*(?:부탁(?:합니다|드립니다|해)?|요청(?:합니다)?)?[.!?。！？]*)$");
     private static final Pattern UNSPECIFIED_SUBJECT = Pattern.compile(
@@ -172,15 +175,18 @@ public final class PromptRules {
             return separated.appendCode(new Result(readme.prompt(), budget, readme.quality(),
                 java.util.stream.Stream.concat(feedback.stream(), readme.feedback().stream()).toList()));
         }
-        if (HEADING.matcher(prose).find() || (!separated.hasCode() && preservesLiterals(prose))
-                || prepared.sentences().isEmpty()) {
-            return passthrough(prepared, maxTokens, maxTokens, HEADING.matcher(prose).find());
+        boolean hasHeading = HEADING.matcher(prose).find();
+        if (hasHeading || prepared.sentences().isEmpty()) {
+            return passthrough(prepared, maxTokens, maxTokens, hasHeading);
         }
         // Route examples retain their explicit origin, destination, and time slots.
         if (!separated.hasCode() && !FAST_ROUTE.matcher(prose).matches() && !DIRECT_ROUTE.matcher(prose).matches()
-                && isClearSingleRequest(prepared, mode)) {
+                && isClearSingleRequest(prepared)) {
             int budget = feedback.isEmpty() ? maxTokens : halfBudget(maxTokens);
             return passthrough(prepared, maxTokens, budget, true);
+        }
+        if (!separated.hasCode() && preservesLiterals(prose)) {
+            return passthrough(prepared, maxTokens, maxTokens, false);
         }
         var result = analyzeProse(classified, maxTokens, mode != Mode.COMPACT);
         if (mode == Mode.ADAPTIVE && result.maxTokens() == maxTokens
@@ -212,15 +218,21 @@ public final class PromptRules {
         return new Result(prepared.cleanedText(), budget, new Quality(originalMax == budget ? 100 : 90, 100), feedback);
     }
 
-    private static boolean isClearSingleRequest(Prepared prepared, Mode mode) {
+    private static boolean isClearSingleRequest(Prepared prepared) {
         String text = prepared.prose();
-        if (!isConcrete(prepared) || VAGUE.matcher(text).find()
-                || mode != Mode.ADAPTIVE && (text.length() > 40 || !prepared.feedback().isEmpty())) {
+        if (prepared.sentences().size() != 1 || text.chars().filter(ch -> ch == '.' || ch == '?').limit(2).count() > 1
+                || BROAD.matcher(text).matches() || VAGUE.matcher(text).find()) {
             return false;
         }
         var request = CLEAR_REQUEST.matcher(text);
-        return !request.matches() || request.group("subject").strip().length() >= 2
-            && !UNSPECIFIED_SUBJECT.matcher(request.group("subject").strip()).matches();
+        if (!request.matches()) {
+            request = COMPLETE_REQUEST.matcher(text);
+            if (!request.matches()) {
+                return isConcrete(prepared);
+            }
+        }
+        String subject = request.group("subject").strip();
+        return subject.length() >= 2 && !UNSPECIFIED_SUBJECT.matcher(subject).matches();
     }
 
     private static boolean isConcrete(Prepared prepared) {
@@ -265,7 +277,8 @@ public final class PromptRules {
         }
         var unique = prepared.sentences();
         boolean courtesyRemoved = feedback.stream().anyMatch(item -> item.type() == BOILERPLATE_REMOVED);
-        boolean duplicate = feedback.stream().anyMatch(item -> item.type() == REDUNDANCY_DETECTED);        boolean broad = unique.stream().allMatch(sentence -> sentence.length() <= 12 || BROAD.matcher(sentence).matches());
+        boolean duplicate = feedback.stream().anyMatch(item -> item.type() == REDUNDANCY_DETECTED);
+        boolean broad = unique.stream().allMatch(sentence -> sentence.length() <= 12 || BROAD.matcher(sentence).matches());
         boolean vague = unique.stream().anyMatch(sentence -> VAGUE.matcher(sentence).find());
         if (broad) {
             feedback.add(new Feedback(BROAD_REQUEST, "대상과 원하는 결과를 구체적으로 지정해 주세요."));
@@ -362,6 +375,9 @@ public final class PromptRules {
             } else if (defaultFormat != null) {
                 slots.get(Slot.FORMAT).add(defaultFormat);
             }
+            var representedContents = new LinkedHashSet<String>();
+            slots.get(Slot.GOAL).stream().map(PromptDetails::contentKey).forEach(representedContents::add);
+            conditions.removeIf(condition -> !representedContents.add(PromptDetails.contentKey(condition)));
         }
         String optimized = structured ? render(slots, enrich) : cleaned;
         if (!optimized.equals(cleaned)) {

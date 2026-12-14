@@ -56,7 +56,7 @@ class ComprehensivePreflightVerificationTest {
 
     @Test
     void keepsRefundTimingInTheAnonymizedDraftRequest() {
-        String input = "방금 고객님(이메일 user.kim@example.com, 계좌 110-456-789012)이 이중 출금됐다고 문의하셨는데, "
+        String input = "방금 고객님(이메일 user.kim@example.com, 계좌 110-456-789012)이 이중 출금됐다고 문의하셨습니다. "
             + "영업일 기준 3일 내 환불된다는 안내 메일 초안 정중하게 작성해줘.";
         verify(input, 800, quote -> {
             assertFeedback(quote, FeedbackType.PII_MASKED_WARNING);
@@ -88,8 +88,8 @@ class ComprehensivePreflightVerificationTest {
 
     @Test
     void comparesTheNamedLockApproaches() {
-        String input = "대규모 트래픽 환경에서 분산 락 구현할 때 Redis Redisson 방식이랑 DB 비관적 락 방식의 "
-            + "장단점 비교해서 우리 정산 시스템에 어떤 걸 쓰는 게 좋을지 추천해줘.";
+        String input = "대규모 트래픽 환경에서 Redis Redisson 방식이랑 DB 비관적 락 방식의 장단점을 비교해줘. "
+            + "우리 정산 시스템에 어떤 걸 쓰는 게 좋을지 추천해줘.";
         verify(input, 800, quote -> {
             assertContains(quote, "비교 및 추천", "비교 검토 대상: Redis Redisson vs DB 비관적 락", "정산 시스템");
             assertFalse(quote.structuredOptimizedPrompt().contains("아키텍처 설계 및 구현 코드 작성"));
@@ -104,7 +104,8 @@ class ComprehensivePreflightVerificationTest {
             assertEquals(TaskComplexity.HIGH, quote.complexity());
             assertEquals(Id.OPT_2_PROMPT_ONLY, quote.recommendedOptionId());
             assertEquals("gpt-4o", quote.recommendations().get(1).plan().targetModel());
-            assertContains(quote, "아키텍처 설계", "Transactional Outbox", "Dead Letter Queue");
+            assertEquals(input, quote.structuredOptimizedPrompt());
+            assertFeedback(quote, FeedbackType.ALREADY_OPTIMIZED);
             assertFalse(quote.structuredOptimizedPrompt().contains("비교 검토 대상"));
         });
     }

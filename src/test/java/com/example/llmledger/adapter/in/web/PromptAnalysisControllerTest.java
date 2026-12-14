@@ -13,6 +13,8 @@ import com.example.llmledger.application.gateway.ModelQuotePlanner;
 import com.example.llmledger.application.port.PromptHistory;
 import com.example.llmledger.domain.preflight.FeedbackType;
 import com.example.llmledger.domain.preflight.PromptQuote;
+import com.example.llmledger.domain.preflight.RoutingOption.Id;
+import com.example.llmledger.domain.preflight.TaskComplexity;
 import com.example.llmledger.domain.pricing.LlmProvider;
 import com.example.llmledger.domain.pricing.ModelTariff;
 import java.math.BigDecimal;
@@ -96,7 +98,7 @@ class PromptAnalysisControllerTest {
         var shortQuote = meteredAnalysis(prompt, 800);
         assertTrue(shortQuote.estimate().originalInputTokens() <= 25);
         assertFalse(shortQuote.structuredOptimizedPrompt().contains("###"));
-        if (prompt.equals("주간 회의록 정리해줘")) {
+        if (!prompt.equals("주문 조회 SQL 짜줘")) {
             assertEquals(prompt, shortQuote.structuredOptimizedPrompt());
             assertEquals(800, shortQuote.optimizedMaxTokens());
             assertTrue(types(shortQuote).contains(FeedbackType.ALREADY_OPTIMIZED));
@@ -137,6 +139,23 @@ class PromptAnalysisControllerTest {
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(Map.of("prompt", prompt, "model", "gpt-4o", "max_tokens", maxTokens))
             .exchange().expectStatus().isOk().expectBody(PromptQuote.class).returnResult().getResponseBody();
+    }
+
+    @Test
+    void preservesTheCompleteArchitectureSentenceAndKeepsTheFlagship() {
+        String prompt = "다중 리전 환경에서 PostgreSQL과 Redis 간 데이터 정합성을 보장하기 위한 Transactional Outbox 패턴과 "
+            + "멱등성 키 기반 중복 제거 아키텍처를 설계하고 핵심 시퀀스를 작성해 주세요.";
+        var quote = meteredAnalysis(prompt, 800);
+
+        assertEquals(prompt, quote.structuredOptimizedPrompt());
+        assertTrue(types(quote).contains(FeedbackType.ALREADY_OPTIMIZED));
+        assertEquals(quote.estimate().originalInputTokens(), quote.estimate().optimizedInputTokens());
+        assertEquals(800, quote.optimizedMaxTokens());
+        assertEquals(quote.costComparison().baselineOriginal(), quote.costComparison().options().getLast().estimate());
+        assertEquals(TaskComplexity.HIGH, quote.complexity());
+        assertEquals(Id.OPT_2_PROMPT_ONLY, quote.recommendedOptionId());
+        assertEquals("gpt-4o", quote.recommendations().get(1).plan().targetModel());
+        assertFalse(quote.recommendations().getFirst().selectable());
     }
 
     @Test

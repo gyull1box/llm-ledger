@@ -185,7 +185,7 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 | --- | --- |
 | `GatewayContainersTest` | 동시 선홀딩, SSE 중단 환불, 유령 홀딩·체크포인트 회수, ACK 경계, 소유자별 원장 조회와 사용량, 대사 보호, 폴백, 캐시 적중, PII 청크 복원, 아웃박스·DLQ 장애 복구와 중복 차감 방지. |
 | `StreamingSettlementTest` | 전달한 출력만 정산, 예약 응답 전 취소, 완료·실패 정산, ACK 스냅샷과 취소 경합. |
-| `PromptAnalysisControllerTest` | 사용자별 유사 이력과 견적 저장, 공지문 대표번호 마스킹과 조건 분리, 모델별 비교 비용, 여섯 초단문의 비용 상한, 작은 출력 상한에서의 원본 유지. |
+| `PromptAnalysisControllerTest` | 사용자별 유사 이력과 견적 저장, 공지문 대표번호 마스킹과 조건 분리, 모델별 비교 비용, 단일 문장의 비용 상한과 고복잡도 요청의 모델 유지. |
 | `PromptOptimizerGeneralizationTest` | NPE 코드 원문, 조건·의도 보존, 비용 역전 차단, 명확한 단문 패스스루, README 실측 규칙과 기본 WebFlux 예시의 구조화. |
 | `ComprehensivePreflightVerificationTest` | 정산 조회, 배포 체크리스트, 환불 안내 초안, NPE 분석, 락 비교, 고복잡도 설계, 기존 헤더 보존의 7가지 시나리오와 비용 폴백. |
 | `PromptOptimizerTest` | 경로 추천의 장소·시간 조건과 명시한 출력 형식의 보존. |
@@ -198,7 +198,7 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 | `ModelPricingRegistryTest`, `OptimizationDecisionTest` | 모델 단가, 캐시 할인, 정수 범위와 승인 상태. |
 | `SettlementQueueAlertsTest` | 아웃박스·DLQ 경보 임계치, 관측 실패와 복구. |
 
-최신 검증에서 Gradle 테스트 95건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
+최신 검증에서 Gradle 테스트 97건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
 
 <details>
 <summary>선택 검증 및 연동</summary>

@@ -135,7 +135,8 @@ class PromptOptimizerGeneralizationTest {
     @Test
     void treatsTheMultiRegionSagaAndOutboxRequestAsArchitectureAndCodeGeneration() {
         String source = "안녕하세요! 멀티 리전 환경에서 Redis Cluster와 PostgreSQL 간 분산 트랜잭션 정합성을 보장하기 위한 "
-            + "Saga 패턴 및 Outbox 아키텍처 설계와 장애 시나리오별 보상 트랜잭션 코드를 상세히 작성해 주세요. 감사합니다.";
+            + "Saga 패턴 및 Outbox 아키텍처 설계와 장애 시나리오별 보상 트랜잭션 코드를 상세히 작성해 주세요. "
+            + "장애별 재시도 기준도 반드시 포함해 주세요. 감사합니다.";
         var optimized = optimize(source);
         var compact = optimizer.compact(source, 800).prompt();
         for (String result : List.of(optimized, compact)) {
@@ -159,7 +160,7 @@ class PromptOptimizerGeneralizationTest {
         for (String wording : List.of("Redis Cluster vs PostgreSQL", "Redis Cluster와 PostgreSQL 간 차이",
                 "Redis Cluster와 PostgreSQL을 비교", "Redis Cluster와 PostgreSQL의 장단점",
                 "Redis Cluster와 PostgreSQL 중 어떤", "Redis Cluster를 써야 할지 PostgreSQL을 써야 할지")) {
-            var result = optimize(wording + " 알려줘요.");
+            var result = optimize(wording + " 알려줘요. 운영 비용도 포함해 주세요.");
             assertTrue(result.contains("- 비교 검토 대상: Redis Cluster vs PostgreSQL"), result);
         }
         var result = optimize("Redis Cluster와 PostgreSQL 연동을 구현해 주세요. 출력에서 고객 식별자는 제외해 주세요.");
@@ -299,7 +300,8 @@ class PromptOptimizerGeneralizationTest {
 
     @Test
     void extractsNamedFormatsWithoutCopyingTheSummaryRequestIntoTheFormatSection() {
-        String task = "지난 분기 운영위원회 회의에서 확정한 출시 일정과 담당자의 인수인계 내용을 요약해줘.";
+        String task = "지난 분기 운영위원회 회의에서 확정한 출시 일정과 담당자의 인수인계 내용을 요약해줘. "
+            + "취소된 일정은 제외해줘.";
         String implicit = formatSection(optimizer.analyze(task, 800).prompt());
         assertEquals("### 3. 출력 형식\n- 구성: 핵심 요약 불릿 포인트 (최대 5개 항목)", implicit);
         String explicit = formatSection(optimizer.analyze(task + " 승인 날짜와 결과를 JSON으로 정리해줘.", 800).prompt());
