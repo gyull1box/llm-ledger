@@ -50,6 +50,7 @@ public final class PromptRules {
         "^(?:(?:안녕하세요|오늘도\\s*고생이\\s*많으십니다|너무\\s*급해서요|아\\s*진짜\\s*왜\\s*이러지|아\\s*그리고)[\\s.!?。！？,]+)+");
     private static final Pattern PROTECTED_TOKEN = Pattern.compile("<[A-Z_]+_[0-9]+>");
     private static final Pattern SUMMARY = Pattern.compile("요약|정리|핵심|체크리스트|리스트");
+    private static final Pattern EXPLICIT_COMPARISON = Pattern.compile("비교|장단점|차이|\\bvs\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern OPTIONS = Pattern.compile("경로|빠른|비교|추천|방법|선택|장단점");
     private static final String CONCISE = "답변 범위: 불필요한 서론 없이 핵심 결론만 간결하게 제시";
     private static final String RANKED_OPTIONS =
@@ -74,6 +75,13 @@ public final class PromptRules {
         var separated = CodeBlockPreservingOptimizer.extract(original);
         String prose = separated.prose();
         boolean hasCode = separated.hasCode();
+        if (ReadmeAuditRules.isStructured(prose)) {
+            return new Result(original, maxTokens, new Quality(100, 100), List.of());
+        }
+        if (ReadmeAuditRules.matches(prose)) {
+            int budget = mode == Mode.ADAPTIVE ? Math.min(maxTokens, Math.max(300, maxTokens / 2)) : maxTokens;
+            return separated.restore(ReadmeAuditRules.optimize(prose, budget));
+        }
         if (isStructured(prose) || (!hasCode && preservesLiterals(prose)) || (hasCode && prose.isBlank())) {
             return new Result(original, maxTokens, new Quality(100, 100), List.of());
         }
@@ -102,7 +110,7 @@ public final class PromptRules {
         }
         var result = analyzeProse(original, maxTokens, true, hasCode);
         if (result.maxTokens() == maxTokens && result.prompt().startsWith(Slot.GOAL.heading)
-                && result.prompt().contains(CONCISE) && !hasExplicitFormat(original)
+                && result.prompt().contains(CONCISE) && !OUTPUT_LENGTH.matcher(original).find()
                 && result.feedback().stream().noneMatch(item -> item.type() == BROAD_REQUEST || item.type() == MISSING_CONSTRAINTS)) {
             int budget = Math.min(maxTokens, Math.max(300, maxTokens * 4 / 5));
             return new Result(result.prompt(), budget, result.quality(), result.feedback());
@@ -329,6 +337,9 @@ public final class PromptRules {
         }
         if (DRAFT.matcher(text).find()) {
             return Intent.GENERATION_DRAFT;
+        }
+        if (EXPLICIT_COMPARISON.matcher(text).find()) {
+            return Intent.COMPARISON_DECISION;
         }
         if (SUMMARY.matcher(text).find()) {
             return Intent.SUMMARY_EXTRACT;

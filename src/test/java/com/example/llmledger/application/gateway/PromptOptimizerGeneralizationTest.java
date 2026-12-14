@@ -15,6 +15,52 @@ class PromptOptimizerGeneralizationTest {
     private final PromptRules optimizer = new PromptRules();
 
     @Test
+    void keepsTheBuiltInRedisDebuggingExampleStructuredAtTheLegacyTokenRate() {
+        String original = "아 진짜 왜 이러지? 지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 "
+            + "간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요. "
+            + "AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.";
+        var proposed = PromptOptimization.propose(original, 800);
+        var affordable = proposed.atUniformRate();
+
+        assertDebugSections(affordable.result().prompt());
+        assertEquals(640, proposed.result().maxTokens());
+        assertTrue(affordable.result().maxTokens() >= 300 && affordable.result().maxTokens() < 640);
+        assertTrue(affordable.estimate().optimizedEstimatedTokens() <= affordable.estimate().originalEstimatedTokens());
+    }
+
+    @Test
+    void structuresReadmeAuditIntoExecutionEvidenceAndFinalReport() {
+        String request = """
+            README 니가 다시 읽고 사실여부와 관계없는 내용이 있는지, 글이 흐름에 맞는지, 사용자의 입장에서 가독성있게 들어오는지 다시 확인해줘.
+            니가 비교할 내용은 코드, 채팅 기반이 아니라 로컬에 띄운 프로젝트 기반이고 사용자의 눈으로 확인가능한 범위야.
+            다시 말하지만 테스트 내용은 빠지지 않게 넣어줘.
+
+            현재 프로젝트의 실제 구현 코드(컨트롤러 경로, 도메인 모델, 테스트 케이스)를 스캔하여,
+            위 7가지 섹션(한 줄 요약, 해결 과제, Mermaid 2-Phase 다이어그램, 실제 API 입출력 예시, 아키텍처 트레이드오프 표,
+            개발 중 해결한 4가지 트러블슈팅 사례, 로컬 0원 실행 및 테스트 검증 가이드)이 모두 포함된 완성형 README.md를 작성해 주세요.
+            """.replace("완성형 README.md", "완성형 " + (char) 96 + "README.md" + (char) 96);
+        var result = PromptOptimization.legacyPreview(request, 800);
+        String prompt = result.prompt();
+        assertTrue(prompt.contains("### 1단계. 로컬 실측과 팩트체크"), prompt);
+        assertTrue(prompt.contains("./gradlew test"), prompt);
+        assertTrue(prompt.contains("POST /v1/chat/analyze"), prompt);
+        assertTrue(prompt.contains("### 2단계. 사용자 관점에서 README.md 재작성"), prompt);
+        assertTrue(prompt.contains("실제 API 입출력 예시"), prompt);
+        assertTrue(prompt.contains("개발 중 해결한 4가지 트러블슈팅 사례"), prompt);
+        assertTrue(prompt.contains("### 3단계. 최종 보고"), prompt);
+        assertEquals(prompt, optimizer.analyze(prompt, 800).prompt());
+    }
+
+    @Test
+    void alsoStructuresAShorterReadmeAuditWithoutAnExplicitOutline() {
+        String request = "README.md를 로컬 프로젝트 코드와 실제 API로 다시 검증해서 작성해 주세요. "
+            + "테스트 내용과 Mermaid 아키텍처 흐름을 반드시 포함하세요.";
+        var result = PromptOptimization.legacyPreview(request, 800);
+        assertTrue(result.prompt().contains("### 1단계. 로컬 실측과 팩트체크"), result.prompt());
+        assertTrue(result.prompt().contains("### 3단계. 최종 보고"), result.prompt());
+    }
+
+    @Test
     void masksRefundDataBeforePruningAndKeepsRequiredTiming() {
         var result = optimize("안녕하세요 너무 급해서요! 방금 고객 김철수(010-9876-5432, 계좌 110-123-456789)님이 "
             + "이중 결제됐다고 화내시는데, 환불 처리 안내 문자 초안 좀 정중하게 써주세요. "

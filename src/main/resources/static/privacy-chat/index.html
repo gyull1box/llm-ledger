@@ -51,7 +51,7 @@
           <p id="estimated-hold" hidden></p>
           <div id="cost-comparison" hidden>
             <h3>검토 후 예상 비용</h3>
-            <p class="comparison-note">카탈로그 예시 단가 기준입니다. 승인 후 실행에는 위의 데모 홀딩 크레딧이 적용됩니다.</p>
+            <p class="comparison-note">비교표는 입력·출력 토큰에 각 모델의 예시 단가를 적용합니다. 시연에서 실행 전에 예약하는 크레딧은 위의 ‘예상 최대 크레딧’입니다.</p>
             <div class="comparison-table-wrap">
               <table aria-label="최적화 옵션의 예상 비용">
                 <thead><tr><th scope="col">실행 옵션</th><th scope="col">입력</th><th scope="col">출력 상한</th><th scope="col">합계</th></tr></thead>
@@ -72,6 +72,10 @@
           </div>
         </div>
         <pre id="answer" tabindex="0" hidden></pre>
+        <div id="completion" hidden>
+          <h3>실행 응답</h3>
+          <pre id="completion-text" tabindex="0"></pre>
+        </div>
         <div id="settlement" hidden>
           <h3>크레딧 정산</h3>
           <p id="settlement-status" role="status"></p>

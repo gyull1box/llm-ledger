@@ -44,7 +44,16 @@ public final class PromptOptimization {
         }
 
         Candidate atUniformRate() {
-            return optimizedInputTokens + result.maxTokens() > originalInputTokens + maxTokens ? keepOriginal() : this;
+            int affordableOutput = originalInputTokens + maxTokens - optimizedInputTokens;
+            if (result.maxTokens() <= affordableOutput) {
+                return this;
+            }
+            // Only tighten an output cap the optimizer already chose. Preserve a caller's original cap otherwise.
+            if (result.maxTokens() < maxTokens && affordableOutput >= 300) {
+                var adjusted = new PromptRules.Result(result.prompt(), affordableOutput, result.quality(), result.feedback());
+                return new Candidate(original, maxTokens, originalInputTokens, adjusted, optimizedInputTokens);
+            }
+            return keepOriginal();
         }
 
         boolean originalRequired() {

@@ -13,6 +13,8 @@ const suggestions = byId("suggestions");
 const privacyItems = byId("privacy-items");
 const privacyChoices = byId("privacy-choices");
 const answer = byId("answer");
+const completion = byId("completion");
+const completionText = byId("completion-text");
 const settlement = byId("settlement");
 const settlementStatus = byId("settlement-status");
 const settlementAmounts = byId("settlement-amounts");
@@ -30,6 +32,8 @@ function clearResult() {
   byId("credit-bar").hidden = true;
   answer.hidden = true;
   answer.textContent = "";
+  completion.hidden = true;
+  completionText.textContent = "";
 }
 
 async function showSettlement(request) {
@@ -92,7 +96,7 @@ function updateControls() {
     field.disabled = busy;
   }
   byId("send").disabled = draftLocked;
-  byId("load-example").disabled = draftLocked;
+  byId("load-example").disabled = busy;
   for (const id of ["edit-masked", "edit"]) {
     byId(id).disabled = busy;
   }
@@ -323,9 +327,13 @@ async function execute(request, approvalId, reviewOnly = false) {
 
     answer.textContent = reviewedPrompt ?? "";
     answer.hidden = false;
-    status.textContent = "최적화된 프롬프트";
+    const result = await response.json();
+    const content = result.choices?.[0]?.message?.content;
+    completionText.textContent = content || "실행 응답에 텍스트가 없습니다.";
+    completion.hidden = false;
+    status.textContent = "검토한 프롬프트를 실행했습니다.";
     void showSettlement(request);
-    nextFocus = answer;
+    nextFocus = completionText;
   } catch {
     status.textContent = "결과를 확인하지 못했습니다. 연결 상태를 확인하세요.";
   } finally {
@@ -336,7 +344,12 @@ async function execute(request, approvalId, reviewOnly = false) {
 }
 
 byId("load-example").addEventListener("click", () => {
-  byId("prompt").value = "아 진짜 왜 이러지? 지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요. AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.";
+  const example = "아 진짜 왜 이러지? 지금 Spring WebFlux로 SSE 스트리밍 짰는데 클라이언트가 브라우저 창 닫으면 간헐적으로 Redis 잔액 환불이 두 번 실행돼서 마이너스 잔액이 아니라 오히려 돈이 늘어나요. AtomicBoolean 써야 할지 Lua Script에서 막아야 할지 원인이랑 해결 코드 좀 알려줘요.";
+  if (pending) {
+    returnToDraft("이전 검토를 취소하고 예시를 불러왔습니다.", example);
+    return;
+  }
+  byId("prompt").value = example;
   byId("prompt").focus();
 });
 
