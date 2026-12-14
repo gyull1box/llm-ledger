@@ -26,6 +26,8 @@ final class NounPhraseNormalizer {
         "팀(?:이랑|하고|과)\\s*([가-힣A-Za-z0-9]+팀)(?:이)?\\s*(?:같이|함께)\\s*볼\\s+");
     private static final Pattern NOMINAL_ENDING = Pattern.compile(
         "(예정|필요|발생|실패|증가|감소|지연|중단|불가능|가능)(?:해요|합니다|이에요|이라서요|해서요|돼요|됩니다)$");
+    private static final Pattern DURATION = Pattern.compile(
+        "[을를]\\s+(\\d+\\s*(?:일|주|개월|년|시간)(?:간|\\s*동안)?)\\s+([가-힣]{2,8})해야\\s*(?:합니다|해요)$");
 
     private NounPhraseNormalizer() {}
 
@@ -82,7 +84,9 @@ final class NounPhraseNormalizer {
     }
 
     static String consideration(String sentence, String topic) {
-        String nominal = NOMINAL_ENDING.matcher(topic).replaceFirst("$1")
+        String nominal = DURATION.matcher(topic).replaceFirst(" $1 $2 필수");
+        nominal = NOMINAL_ENDING.matcher(nominal).replaceFirst("$1")
+            .replaceFirst("[을를]\\s+([가-힣]{2,8})하고\\s*있(?:습니다|어요)$", " $1")
             .replaceFirst("([가-힣]+)할\\s*예정(?:이에요|입니다)?$", "$1 예정")
             .replaceFirst("([가-힣]+)해야\\s*(?:해요|돼요)$", "$1 필요")
             .replaceFirst("(장애|오류|에러)(?:가|이)?\\s*(?:나요|났어요|생겼어요)$", "$1 발생")

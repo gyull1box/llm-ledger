@@ -30,6 +30,80 @@ class ComprehensivePreflightVerificationTest {
                 new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 75))))));
 
     @Test
+    void separatesDecisionContextFromEvaluationCriteriaInEitherOrder() {
+        String decision = "상품 이미지를 변환할 때 Cloud Run이랑 사내 작업 큐 방식 중에서 어떤 게 나을지 고민입니다.";
+        String criteria = "처리 단가랑 운영 난이도를 기준으로 장단점을 비교해서 표로 정리해 주세요.";
+        for (String input : List.of(decision + " " + criteria, criteria + " " + decision)) {
+            verify(input, 800, quote -> {
+                assertContains(quote, "목적: 상품 이미지 변환 방식 비교 및 추천",
+                    "비교 검토 대상: Cloud Run vs 사내 작업 큐", "비교 기준: 처리 단가, 운영 난이도", "형식: 표");
+                assertNoFragments(quote, "문제 현상:", "고려 사항:", "고민", "비교해서", "어떤 게");
+            });
+        }
+    }
+
+    @Test
+    void keepsUnrelatedRequirementsAndKoreanAlternatives() {
+        verify("예산과 소요 시간이 비교 기준입니다. 재고 실사에 전수 조사와 표본 조사 중 어느 쪽이 적합할까요? "
+            + "검사 기간은 5일 이내로 제한해 주세요.", 800, quote -> {
+            assertContains(quote, "재고 실사 방식 비교 및 추천", "전수 조사 vs 표본 조사", "비교 기준: 예산, 소요 시간", "5일 이내");
+            assertNoFragments(quote, "문제 현상:", "어느 쪽", "비교 기준입니다");
+        });
+    }
+
+    @Test
+    void comparesTwoActionsWithoutRepeatingTheRequest() {
+        verify("서류를 우편으로 보낼지 직접 전달할지 결정해야 합니다. 배송비와 소요 시간을 기준으로 두 방안을 비교해 주세요.",
+            800, quote -> {
+                assertContains(quote, "서류", "우편으로 보내기 vs 직접 전달하기", "비교 기준: 배송비, 소요 시간");
+                assertNoFragments(quote, "비교 비교", "결정해야 합니다", "고려 사항:");
+            });
+    }
+
+    @Test
+    void keepsTheSummaryObjectOnlyOnce() {
+        verify("다음 달 공연 일정을 정리해 주세요. 취소 건은 반드시 제외해 주세요.", 800, quote -> {
+            assertContains(quote, "목적: 다음 달 공연 일정 핵심 요약", "취소 건");
+            assertEquals(1, quote.structuredOptimizedPrompt().split("공연 일정", -1).length - 1);
+        });
+    }
+
+    @Test
+    void separatesAlternativesAndCriteriaInOneClause() {
+        verify("방문 접수와 온라인 예약의 장단점을 대기 시간과 취소율 기준으로 표로 비교해 주세요.", 800, quote -> {
+            assertContains(quote, "비교 검토 대상: 방문 접수 vs 온라인 예약", "비교 기준: 대기 시간, 취소율", "형식: 표");
+            assertNoFragments(quote, "비교 비교", "문제 현상:", "고려 사항:");
+        });
+    }
+
+    @Test
+    void separatesErrorEvidenceFromRequestedSteps() {
+        verify("검색하면 간헐적으로 504 오류가 발생합니다. 원인과 점검 절차를 알려주세요.", 800, quote -> {
+            assertContains(quote, "목적: 504 오류 원인 분석", "문제 현상: 검색하면", "점검 절차");
+            assertNoFragments(quote, "절차를 원인", "고려 사항: 원인");
+        });
+    }
+
+    @Test
+    void keepsActualIncidentsSeparateFromChoices() {
+        verify("알림 발송 시 문자와 이메일 중 어떤 게 적합할까요? 대량 발송하면 전송이 실패합니다. "
+            + "도달률과 단가 관점에서 장단점을 비교해 주세요.", 800, quote -> {
+            assertContains(quote, "문자 vs 이메일", "문제 현상: 대량 발송하면 전송이 실패", "비교 기준: 도달률, 단가");
+            assertNoFragments(quote, "문제 현상: 알림", "고려 사항: 도달률", "3개 안");
+        });
+    }
+
+    @Test
+    void preservesRetentionDurationWithoutRepeatingTheDeliverable() {
+        verify("다음 주부터 출입 기록을 30일간 보관해야 합니다. 보안팀이 사용할 인수인계 문서를 작성해 주세요. "
+            + "승인 절차는 반드시 포함해 주세요.", 800, quote -> {
+            assertContains(quote, "목적: 보안팀이 사용할 인수인계 문서 초안 작성", "다음 주부터 출입 기록 30일간 보관", "승인 절차");
+            assertEquals(1, quote.structuredOptimizedPrompt().split("인수인계 문서", -1).length - 1);
+            assertNoFragments(quote, "문서를 초안", "보관해야 합니다");
+        });
+    }
+
+    @Test
     void separatesMaskedRedisSettingsFromPoolExamples() {
         String input = "Redis 연결이 간헐적으로 끊깁니다. 설정 파일 점검 요청.\n"
             + "spring.data.redis.host=192.0.2.20\nspring.data.redis.password=synthetic_only!\n"

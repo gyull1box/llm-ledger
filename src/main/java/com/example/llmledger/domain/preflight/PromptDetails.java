@@ -62,6 +62,9 @@ final class PromptDetails {
     private static final Pattern DEFER_OPTIMIZATION = Pattern.compile("최적화\\s*(?:하지\\s*(?:않|말)|보류|금지|생략)");
     private static final Pattern AUXILIARY_REQUEST = Pattern.compile("(?:포함|반영|추가|제외)$");
     private static final Pattern INCIDENT_ENDING = Pattern.compile("(실패|발생|증가|감소)(?:해요|합니다|돼요|됩니다)$");
+    private static final Pattern STATUS_ERROR = Pattern.compile("(?<!\\d)(?:HTTP\\s*)?[45]\\d{2}\\s*(?:오류|에러)");
+    private static final Pattern DEBUG_STEPS = Pattern.compile(
+        "^원인(?:과|이랑|\\s*및)\\s*((?:확인|점검|진단|해결|조치|재현)\\s*(?:순서|절차|방법))[을를]?$");
     private static final Pattern REPEATED_ERROR = Pattern.compile(
         "(?<event>.{1,60}?)하자마자\\s+(?<service>.{1,60}?)(?:\\s*쪽)?에서\\s+(?:자꾸|계속|반복적으로)\\s*"
             + "(?<error>에러|오류)(?:가)?\\s*(?:나고|발생하고)\\s+(?<impact>.+?)(?:하는데|합니다|해요)?");
@@ -95,7 +98,8 @@ final class PromptDetails {
     }
 
     static boolean hasNamedComparison(String text) {
-        return comparisonPatterns().anyMatch(pattern -> pattern.matcher(text).find());
+        return comparisonPatterns().anyMatch(pattern -> pattern.matcher(text).find())
+            || text.lines().anyMatch(line -> ComparisonQuestion.parse(line).isPresent());
     }
 
     private static Stream<Pattern> comparisonPatterns() {
@@ -116,7 +120,35 @@ final class PromptDetails {
             constraints.addAll(notice.constraints());
             represented.addAll(notice.represented());
         }
-        var stack = new LinkedHashSet<>(STACK.matcher(text).results().map(MatchResult::group).toList());
+        // Resolve choice and criteria clauses before interpreting conditional endings as symptoms.
+        ComparisonQuestion decision = null;
+        if ("비교 및 추천".equals(intentTitle)) {
+            for (String sentence : sentences) {
+                var choice = ComparisonQuestion.parse(sentence);
+                if (choice.isPresent()) {
+                    decision = choice.get();
+                    constraints.add("비교 검토 대상: " + decision.alternatives());
+                    if (!decision.inlineCriteria().isEmpty()) {
+                        constraints.add("비교 기준: " + decision.inlineCriteria());
+                    }
+                    represented.add(sentence);
+                }
+            }
+            if (decision != null) {
+                for (String sentence : sentences) {
+                    if (represented.contains(sentence)) {
+                        continue;
+                    }
+                    ComparisonQuestion.criteria(cleanClause(sentence)).ifPresent(criteria -> {
+                        constraints.add("비교 기준: " + criteria);
+                        represented.add(sentence);
+                    });
+                }
+            }
+        }
+        String remaining = decision == null ? text : String.join("\n", sentences.stream()
+            .filter(sentence -> !represented.contains(sentence)).toList());
+        var stack = new LinkedHashSet<>(STACK.matcher(remaining).results().map(MatchResult::group).toList());
         if (codeBlocks.stream().anyMatch(block -> REDIS_CLIENT.matcher(block).find())) {
             stack.add("Redis");
         }
@@ -129,7 +161,7 @@ final class PromptDetails {
         }
 
         var comparisons = comparisonPatterns()
-            .flatMap(pattern -> pattern.matcher(text).results())
+            .flatMap(pattern -> pattern.matcher(remaining).results())
             .map(match -> match.group("first") + " vs " + match.group("second").strip()).distinct().toList();
         boolean refundGuide = !architectureRequest && stack.containsAll(List.of("Spring WebFlux", "SSE", "Redis"))
             && comparisons.contains("AtomicBoolean vs Lua Script") && sentences.stream().map(PromptDetails::cleanClause)
@@ -149,11 +181,20 @@ final class PromptDetails {
         boolean costIssue = misreportedCost(text);
         boolean codeDisconnect = !codeBlocks.isEmpty() && !architectureRequest && NPE.matcher(text).find()
             && DISCONNECTED_CLIENT.matcher(text).find();
+        var statusError = STATUS_ERROR.matcher(text);
+        String failure = statusError.find() ? statusError.group() : "";
         for (String sentence : sentences) {
             if (represented.contains(sentence)) {
                 continue;
             }
             String content = cleanClause(sentence);
+            var steps = DEBUG_STEPS.matcher(content);
+            if (!failure.isEmpty() && steps.matches()) {
+                incidentPurpose = failure + " " + intentTitle;
+                conditions.add("필수 포함 내용: " + steps.group(1));
+                represented.add(sentence);
+                continue;
+            }
             if (content.matches("그리고|근데|그런데")) {
                 represented.add(sentence);
                 continue;
@@ -234,7 +275,8 @@ final class PromptDetails {
             if (REQUIRED.matcher(content).find()) {
                 conditions.add("필수 조건: " + requirement(sentence));
                 represented.add(sentence);
-            } else if (CONDITION.matcher(content).find()) {
+            } else if (CONDITION.matcher(content).find() && (!intentTitle.equals("비교 및 추천")
+                    || content.matches(".*(?:실패|오류|지연|장애|누락|중단|발생|끊김|에러).*"))) {
                 conditions.add("문제 현상: " + INCIDENT_ENDING.matcher(requirement(sentence)).replaceFirst("$1"));
                 represented.add(sentence);
             }
@@ -247,7 +289,7 @@ final class PromptDetails {
             constraints.add("비교 검토 대상: " + description);
         }
 
-        String purpose = compactPurpose(goals, sentences, intentTitle);
+        String purpose = decision == null ? compactPurpose(goals, sentences, intentTitle) : decision.purpose(intentTitle);
         if (!comparisons.isEmpty()) {
             for (String sentence : sentences) {
                 var use = COMPARISON_USE.matcher(sentence);
@@ -273,6 +315,17 @@ final class PromptDetails {
             purpose = "Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 Redis 잔액 중복 환불 " + intentTitle;
         } else if (incidentPurpose != null) {
             purpose = incidentPurpose;
+        }
+        if (("초안 작성".equals(intentTitle) || "핵심 요약".equals(intentTitle)) && purpose.endsWith(" " + intentTitle)) {
+            String subject = purpose.substring(0, purpose.length() - intentTitle.length() - 1)
+                .replaceFirst("[을를]$", "").strip();
+            for (String goal : goals) {
+                String request = requirement(goal).replaceFirst("[을를]?\\s+(?:작성|정리|요약)$", "");
+                if (request.equals(subject)) {
+                    represented.add(goal);
+                    purpose = subject + " " + intentTitle;
+                }
+            }
         }
         return new Details(purpose, List.copyOf(constraints), List.copyOf(represented), refundGuide);
     }
