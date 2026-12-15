@@ -16,8 +16,8 @@
     </header>
 
     <div class="button-guide" aria-label="버튼 안내">
-      <p><strong>예시 불러오기</strong> 지정된 WebFlux SSE 중복 환불 요청을 입력란에 넣습니다.</p>
-      <p><strong>요청 검토</strong> 구조화된 프롬프트와 민감정보를 확인하고, 검토 전후 예상 비용을 비교합니다.</p>
+      <p><strong>예시 불러오기</strong> 이전 검토를 취소하고 입력란에 WebFlux SSE 중복 환불 예시를 넣습니다. 메시지는 전송하지 않습니다.</p>
+      <p><strong>요청 검토</strong> Gemini 또는 로컬 규칙으로 검토합니다. 보완 질문이 표시되면 내용을 추가하고, 완료되면 프롬프트와 예상 비용을 비교하세요.</p>
       <p><strong>승인 후 실행</strong> 검토한 프롬프트를 실행하고 실제 청구액과 반환액을 확인합니다.</p>
     </div>
 
@@ -50,7 +50,7 @@
         <p id="status" role="status">요청을 검토하면 여기에 결과가 표시됩니다.</p>
         <div id="review-summary" hidden>
           <h3>1. 적용된 최적화 내역</h3>
-          <p class="comparison-note" id="compiler-source"></p>
+          <p class="comparison-note"><mark id="compiler-source"></mark></p>
           <p class="comparison-note" id="review-security"></p>
           <p class="comparison-note" id="review-basis"></p>
         </div>
@@ -67,7 +67,6 @@
           <p id="estimated-hold" hidden></p>
           <div id="cost-comparison" hidden>
             <h3>검토 후 예상 비용</h3>
-            <p class="comparison-note">절감량은 원본에서 검토 후 값을 뺀 결과입니다. 음수는 증가를 뜻합니다. 총 토큰은 입력과 출력 상한의 합계이며 모델별 예시 단가로 비용을 계산합니다.</p>
             <div class="comparison-table-wrap">
               <table aria-label="최적화 옵션의 예상 비용">
                 <thead><tr><th scope="col">실행 옵션</th><th scope="col">입력</th><th scope="col">출력 상한</th><th scope="col">합계</th></tr></thead>
@@ -108,8 +107,10 @@
     <section class="integration" aria-labelledby="integration-title">
       <h2 id="integration-title">사내 Agent 연동 방법</h2>
       <ol>
-        <li><strong>로컬 실행.</strong> 저장소를 내려받고 <code>docker compose up -d</code>로 의존 서비스를 시작한 뒤, README의 계정 생성 명령과 Gradle 실행 명령을 따릅니다.</li>
-        <li><strong>백엔드 연결.</strong> Agent 서버에서 <code>POST /v1/chat/analyze</code>로 검토·견적을 요청합니다. 승인 후 <code>POST /v1/chat/completions</code>로 사용자 UUID를 담은 <code>X-User-Id</code>, 요청별 UUID인 <code>Idempotency-Key</code>, 모델과 메시지, 선택한 견적 정보를 보냅니다.</li>
+        <li><strong>서버 설정.</strong> README에 따라 인프라와 계정을 준비합니다. Gemini를 사용하려면 게이트웨이 서버에만 <code>GEMINI_API_KEY</code>를 설정하고 시작합니다. 키가 없거나 호출·응답 검증에 실패하면 로컬 규칙을 사용합니다.</li>
+        <li><strong>프롬프트만 검토.</strong> Agent 서버에서 <code>POST /v1/chat/analyze?format=compiler-v3</code>를 호출합니다. <code>NEED_CLARIFICATION</code>이면 보완 질문을 표시하고, <code>COMPLETED</code>이면 최적화된 프롬프트를 표시합니다.</li>
+        <li><strong>이 화면처럼 비용 비교와 승인까지 연동.</strong> <code>POST /v1/chat/completions</code>에 <code>X-Review-Only: true</code>와 <code>X-Optimize-Reviewed: true</code>를 붙입니다. 승인 시 같은 서버에 동일한 본문, <code>X-User-Id</code>와 <code>Idempotency-Key</code>로 다시 요청하며 <code>X-Review-Only</code>만 뺍니다. 428 응답을 받은 경우 <code>X-Privacy-Approval</code>에 승인 ID도 전달합니다.</li>
+        <li><strong>로컬 견적과 모델 선택.</strong> <code>POST /v1/chat/analyze</code>는 Gemini를 호출하지 않습니다. 승인 시 원래 모델과 메시지, 출력 상한에 <code>quoteId</code>와 <code>selectedOptionId</code>를 추가해 실행합니다.</li>
         <li><strong>운영 인증.</strong> HTTPS에서 호출 프로젝트 인증을 켜고 프로젝트 ID·사용자 UUID·토큰 해시를 등록합니다. Agent 서버가 <code>Authorization: Bearer …</code>를 보냅니다. 토큰 원문은 백엔드의 비밀 저장소에 보관합니다.</li>
       </ol>
       <p><a href="https://github.com/gyull1box/llm-ledger#readme">README에서 실행 명령과 인증 설정 보기</a></p>

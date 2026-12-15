@@ -28,6 +28,16 @@ button:disabled { opacity: .55; cursor: default; }
 .result-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
 .result-header h2 { margin: 0; }
 #compiler-mode { color: #53377a; background: #efe8f9; border-radius: 1rem; font-size: .82rem; font-weight: 650; padding: .32rem .65rem; }
+#compiler-source {
+  --highlight: #ffeb99;
+  background: linear-gradient(transparent 30%, var(--highlight) 30% 96%, transparent 96%);
+  color: #31283e;
+  padding-inline: .22em;
+  font-weight: 650;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+#compiler-source[data-source="GEMINI"] { --highlight: #a4f4d1; }
 #guidance-detail { white-space: pre-line; line-height: 1.65; }
 #guide-options { display: grid; gap: .5rem; }
 #guide-options button { display: grid; grid-template-columns: 5.5rem 1fr; gap: .4rem; text-align: left; line-height: 1.5; }

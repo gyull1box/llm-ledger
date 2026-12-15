@@ -320,7 +320,9 @@ function renderCostComparison(comparison) {
 
 function showReviewSummary(feedback, deferred) {
   const source = feedback.find(item => item.type === "COMPILER_SOURCE")?.message;
-  byId("compiler-source").textContent = source === "GEMINI"
+  const sourceLabel = byId("compiler-source");
+  sourceLabel.dataset.source = source ?? "LOCAL_FALLBACK";
+  sourceLabel.textContent = source === "GEMINI"
     ? "Gemini API로 검토" : "Gemini를 사용할 수 없어 로컬 규칙으로 검토";
   const mode = feedback.find(item => item.type === "COMPILER_MODE")?.message;
   const label = { MODE_1: "정보 보완", MODE_2: "조건 보강", MODE_3: "의미 압축" }[mode];
