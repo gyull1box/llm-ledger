@@ -1,24 +1,27 @@
 # llm-ledger
 
-**[포트폴리오 바로가기 (PDF · 4쪽)](docs/llm-ledger-portfolio.pdf)**
+**[포트폴리오 PDF 보기 · 4쪽](docs/llm-ledger-portfolio.pdf)**  ·  [사내 Agent 연동](#사내-agent-연동)  ·  [실행 방법](#기본-실행)
 
-서버를 실행하지 않고도 배포 체크리스트와 환불 안내 문자 사례에서 예상 비용 변화, 민감정보 마스킹, 구어체 정제 결과를 실제 화면으로 비교할 수 있다.
+서버 없이도 PDF에서 배포 체크리스트와 환불 안내 문자의 입력, Gemini 검토 결과, 예상 비용을 실제 화면으로 비교할 수 있다.
 
 ## 1. 한 줄 요약
 
-**LLM에 메시지를 보내기 전에 전달할 내용과 예상 비용을 보여주고, 실행이 끝나면 실제 사용량에 따라 크레딧을 정산하는 게이트웨이다.**
+**사용자의 요청을 검토해 실행할 프롬프트와 예상 비용을 보여주고, 승인 후에는 실제 사용량으로 크레딧을 정산하는 LLM 게이트웨이다.**
 
 ## 2. 해결 과제
 
-- **요청의 의도와 원문 보존.** Java가 민감정보를 가린 뒤 작업 목적과 제약을 정리한다. 웹 검토에서는 Gemini가 실행용 프롬프트 또는 보완 질문을 생성한다. 키가 없거나 호출 및 응답 검증에 실패하면 로컬 규칙을 사용한다.
-- **승인 전에 비용 확인.** 입력이 길어져도 출력 상한과 모델 단가에 따라 예상 크레딧은 줄 수 있다. 검토 화면은 입력·출력 토큰, 모델별 비교 견적, 실행 전 예약액을 구분한다.
-- **연결 중단과 저장 실패에 대비한 정산.** 실행 전 잔액을 예약하고, 종료 후 청구와 반환을 기록한다. 요청 ID로 진행 중인 정산과 확정 원장을 조회할 수 있다.
+- **민감정보가 외부로 전송될 위험**을 줄이기 위해 Java가 먼저 전화번호, 이메일, 계좌번호 등 탐지한 값을 가린다. Gemini를 사용하면 마스킹된 메시지와 [시스템 프롬프트](src/main/resources/prompts/compiler-v3.txt)가 Google에 전송된다.
+- **모호한 요청으로 생기는 재작업**을 줄이기 위해 주제나 원문이 없으면 보완 질문을 제시한다. 실행할 수 있는 요청은 조건을 보강하거나 군더더기를 줄인다.
+- **실행 전 비용과 실제 청구액**을 구분한다. 검토 단계에서 입력 토큰과 출력 상한으로 견적을 비교한다. 승인한 뒤에만 실행 크레딧을 예약하고, 응답 종료나 연결 중단 시 사용량에 따라 한 번만 정산한다.
 
-예를 들어 브라우저 창을 닫을 때 Redis 환불이 두 번 실행되는 문제를 설명하고 `AtomicBoolean`과 `Lua Script` 중 무엇을 써야 하는지 묻는 요청을 넣었다. 게이트웨이는 목적을 아래처럼 정리하고, 비교 대상과 수정 코드 요청을 별도 항목에 담았다.
+### 실제 검토에서 달라진 점
 
-> Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 중복 환불(이중 적립) 버그 원인 분석 및 해결 방안 도출
+| 요청 | 입력 토큰 | 출력 상한 | 예상 크레딧 | 예상 절감률 |
+| --- | ---: | ---: | ---: | ---: |
+| 개발·QA 배포 체크리스트 | 132 → 154 | 800 → 300 | 8,330,000 → 3,385,000 | 59.4% |
+| 고객 환불 안내 문자 | 106 → 162 | 800 → 300 | 8,265,000 → 3,405,000 | 58.8% |
 
-검토 시 게이트웨이의 실행 크레딧은 차감하지 않는다. Gemini API 사용량은 Google 프로젝트에 별도로 집계된다. 승인하면 검토한 메시지로 실행하고, 실행 결과와 정산 내역을 확인할 수 있다. [API 예시](#4-로컬에서-확인한-api-입출력)에서 실제 입력과 응답을 볼 수 있다.
+표의 값은 2026-12-15 웹 화면에서 Gemini API로 검토한 두 요청의 **동일 모델 비교 견적**이다. `OPT_2`에 표시된 `gpt-4o` 예시 단가를 사용했다. Gemini 검토 API 사용량은 Google 프로젝트에서 별도로 집계되며 이 견적에 포함되지 않는다. 두 사례 모두 승인 실행 전의 결과이므로 실제 청구액이나 평균 절감률로 해석할 수 없다.
 
 ## 3. 검토와 실행의 2-Phase 흐름
 
@@ -26,23 +29,22 @@
 sequenceDiagram
     actor User as 사용자 또는 Agent
     participant GW as WebFlux 게이트웨이
+    participant Compiler as Gemini API
     participant Redis
     participant PG as PostgreSQL·pgvector
-    participant Model as WireMock 또는 공급자
-    participant Compiler as Gemini API
-
+    participant Model as WireMock 또는 실행 모델
     rect rgb(239, 247, 255)
-        Note over User,GW: Phase 1 · 검토
-        alt 시연 화면
-            User->>GW: POST /v1/chat/completions + X-Review-Only
+        Note over User,GW: Phase 1 · 실행 전 검토
+        alt 웹 화면의 요청 검토
+            User->>GW: POST /v1/chat/completions + 검토 헤더
             GW->>GW: Java 민감정보 마스킹
             opt GEMINI_API_KEY 설정
                 GW->>Compiler: 시스템 지침과 마스킹된 입력
-                Compiler-->>GW: JSON 응답 또는 호출 실패
+                Compiler-->>GW: 검토 결과 또는 호출 실패
             end
-            GW->>GW: 응답 검증, 필요 시 로컬 처리, 견적 계산
-            GW-->>User: 미리보기, 비교 견적, 예약 예상액
-        else 견적 API
+            GW->>GW: 응답 검증, 필요 시 로컬 처리, 비용 비교
+            GW-->>User: 보완 질문 또는 검토한 프롬프트와 예상 비용
+        else 로컬 견적 및 모델 선택
             User->>GW: POST /v1/chat/analyze
             GW->>GW: 로컬 마스킹과 최적화
             GW->>PG: 사용자별 최근 유사 이력 조회
@@ -51,7 +53,7 @@ sequenceDiagram
         end
     end
     rect rgb(238, 252, 245)
-        Note over User,Redis: Phase 2 · 승인 실행 및 정산
+        Note over User,Redis: Phase 2 · 승인한 요청만 실행
         User->>GW: POST /v1/chat/completions + Idempotency-Key
         GW->>Redis: Lua로 크레딧 예약
         alt 응답 캐시 적중
@@ -68,13 +70,77 @@ sequenceDiagram
     end
 ```
 
-검토는 모델을 호출하기 전에 끝나며 크레딧을 예약하지 않는다. 견적을 실행할 때는 최초 모델·메시지·`max_tokens`를 다시 보내고 `quoteId`와 `selectedOptionId`를 지정한다. 시연 화면의 승인 버튼은 검토한 메시지를 `gateway` 경로로 실행한다.
+### 사내 Agent 연동
+
+모든 요청에 사용자 UUID를 `X-User-Id`로 전달한다. 프로젝트 인증을 켠 경우 Agent 서버가 HTTPS로 `Authorization: Bearer …`를 추가한다. 프로젝트 인증 토큰과 Gemini API 키는 각각 서버에서 관리한다.
+
+| 필요한 기능 | 요청 경로 | 다음 동작 |
+| --- | --- | --- |
+| 실행용 프롬프트나 보완 질문만 받기 | `POST /v1/chat/analyze?format=compiler-v3` | `status`에 따라 질문 또는 프롬프트를 표시한다. 이 응답에는 `quoteId`와 비용표가 없다. |
+| 웹 화면과 같은 검토·승인 흐름 | `POST /v1/chat/completions`에 검토 헤더 추가 | 검토한 프롬프트와 비용을 사용자에게 보여 준 뒤 같은 서버에서 승인한다. |
+| 로컬 견적과 모델 선택 | `POST /v1/chat/analyze` | Gemini를 호출하지 않는다. 실행 요청에 원래 모델·메시지·`max_tokens`와 `quoteId`, `selectedOptionId`를 전달한다. |
+
+**웹 검토와 승인에 필요한 헤더**
+
+1. 검토할 때 요청별 UUID를 `Idempotency-Key`에 넣고 `X-Review-Only: true`, `X-Optimize-Reviewed: true`를 함께 보낸다. 본문은 사용자 메시지 한 건으로 구성한다.
+2. `feedback`의 `COMPILER_SOURCE`로 `GEMINI` 또는 `LOCAL_FALLBACK`을 확인한다. 보완 질문이 있으면 입력을 수정해 다시 검토한다. 실행할 수 있는 경우 `maskedInput`, `costComparison`, `estimatedHoldCredits`를 표시한다.
+3. 사용자가 승인하면 동일한 본문과 사용자·요청 ID로 `X-Optimize-Reviewed: true`를 유지하고 `X-Review-Only`만 뺀다. 검토가 HTTP 428이면 승인 시 `review.approvalId`를 `X-Privacy-Approval`로 전달한다.
+4. 서버는 검토한 가명본과 출력 상한을 메모리에 최대 5분 보관한다. 승인 시 한 번만 쓰며 Gemini를 다시 호출하지 않는다. 검토 결과가 만료됐거나 서버가 재시작됐다면 다시 검토한다.
 
 ## 4. 로컬에서 확인한 API 입출력
 
-아래 값은 2026-12-14 격리된 로컬 게이트웨이에 직접 요청해 확인했다. 실측 환경은 WSL PostgreSQL 18.7+pgvector 0.8.1, Redis, WireMock 3.13.1이었다. 기본 Compose 예제는 [PostgreSQL 16](docker-compose.yml)을 사용한다. JSON 예시는 실제 응답의 일부 필드를 발췌했다.
+### Gemini 검토와 보완 질문
 
-### 프롬프트 분석과 비용 비교
+2026-12-15에 `gemini-3.5-flash-lite`를 검토 모델로 설정한 로컬 서버에서 `POST /v1/chat/analyze?format=compiler-v3`를 호출했다. 두 요청에 모두 `X-User-Id` 헤더와 `Content-Type: application/json`을 사용했다. 본문의 `model`은 비용 비교 대상이다.
+
+**작업과 대상이 명확한 경우** — 요청과 HTTP 200 응답
+
+```json
+{"model":"gpt-4o","max_tokens":800,"prompt":"풍력 발전과 태양광 발전의 차이를 설명해줘."}
+```
+
+```json
+{
+  "status": "COMPLETED",
+  "detected_intent": "풍력 발전과 태양광 발전의 차이 비교 분석",
+  "applied_rules": [
+    "MODE_2",
+    "PII masking completed",
+    "Output format and length constraints added"
+  ],
+  "clarification_questions": [],
+  "optimized_prompt": "# Role\n신재생에너지 전문가\n\n# Task\n풍력 발전과 태양광 발전의 차이점 비교 분석\n\n# Constraints\n- 서론과 결론 생략\n- 마크다운 표 형식으로 출력\n- 항목별 요약은 3줄 이내로 제한"
+}
+```
+
+**문체만 있고 주제가 없는 경우** — 요청과 HTTP 200 응답
+
+```json
+{"model":"gpt-4o","max_tokens":800,"prompt":"딱딱하지 않게 써줘."}
+```
+
+```json
+{
+  "status": "NEED_CLARIFICATION",
+  "detected_intent": "문체 변경 요청에 대한 정보 보완",
+  "applied_rules": [
+    "MODE_1",
+    "대상 내용 및 작업 범위 누락 확인",
+    "정보 보완을 위한 질문 생성"
+  ],
+  "clarification_questions": [
+    "어떤 내용의 텍스트 또는 문서 작성을 요청하시는지 대상과 주제를 알려주십시오.",
+    "원하시는 글의 분량과 구체적인 출력 형식을 지정하여 주십시오."
+  ],
+  "optimized_prompt": null
+}
+```
+
+`MODE_1`은 정보 보완, `MODE_2`는 조건 보강, `MODE_3`는 의미 압축이다. 같은 입력도 생성 결과가 달라질 수 있다. PDF의 환불 예시에서는 원문에 없는 ‘환불 처리 완료’가 생성됐다. 마스킹된 항목과 함께 기한·금액·처리 상태를 원문과 비교한 뒤 승인해야 한다.
+
+### 기본 분석 API의 로컬 견적
+
+아래 견적과 정산 기록은 2026-12-14 로컬 환경에서 확인한 응답의 일부다. 당시 환경은 WSL PostgreSQL 18.7과 pgvector 0.8.1, Redis, WireMock 3.13.1이었다. [기본 Compose 구성](docker-compose.yml)은 PostgreSQL 16을 사용한다.
 
 `POST /v1/chat/analyze`에 `X-User-Id`와 다음 입력을 보냈다.
 
@@ -113,11 +179,10 @@ sequenceDiagram
 
 이 요청은 문의처를 `<PHONE_1>`로 마스킹하고 `PII_MASKED_WARNING`을 반환한다. 검토 결과는 목적을 한 줄로 정리하고 작업 시간, 중단 사유, 문의처, 말투를 별도 조건으로 배치한다. 입력은 97에서 247토큰으로 늘었고 출력 상한은 800에서 400으로 줄었다. `gpt-4o` 예시 단가를 적용한 견적은 8,242,500에서 4,617,500크레딧으로 낮아졌다. 시연 화면의 **예상 최대 크레딧**은 `gateway` 실행 경로의 별도 예약액이다. 확정 청구액은 실행 뒤 원장에서 조회한다.
 
-### 검토, 실행, 정산 조회
+### WireMock 실행과 정산 조회
 
 | 실제 로컬 호출 | 관측한 응답 |
 | --- | --- |
-| `POST /v1/chat/completions` + `X-Review-Only: true` | HTTP 200. NPE 예시의 `maskedInput.messages[0].content`에서 인사말이 제거됐고 `대상 코드`가 원본과 일치했다. `feedback`에 `BOILERPLATE_REMOVED`가 포함됐으며 `estimatedHoldCredits`는 2,514였다. |
 | `POST /v1/chat/completions` | `{"model":"gateway","messages":[{"role":"user","content":"hello"}],"max_tokens":64,"stream":false,"cache":false}`를 보냈다. HTTP 200, `choices[0].message.content`는 `Hello from fallback-mock`이었다. |
 | `GET /v1/credits/{userId}` | HTTP 200. 시드 1,000,000크레딧에서 `balanceCredits=999988`, `settlement.chargedCredits=12`를 확인했다. |
 | `GET /v1/credits/{userId}/settlements/{requestId}` | HTTP 200. 아래와 같은 확정 원장을 확인했다. `requestId`는 실행 시 보낸 `Idempotency-Key`다. |
@@ -155,26 +220,42 @@ sequenceDiagram
 
 | 증상 | 수정 | 확인 |
 | --- | --- | --- |
-| 코드나 인용이 섞인 요청에서 원문 전체가 유지됨 | 코드 펜스를 먼저 분리하고 자연어만 최적화한다. README 실측 요청은 검증→작성→보고의 실행 지시로 정리한다. | NPE와 README 예시의 로컬 미리보기를 확인했다. `PromptOptimizerGeneralizationTest`에서 코드 원문과 요청한 README 항목의 보존을 검증한다. |
-| 구조화가 시연의 토큰 합계를 늘려 기본 예시가 원문으로 복귀함 | 모델 견적은 입력·출력 단가로 판단한다. 시연의 예약액이 늘어나는 경우에는 자동으로 낮춘 출력 상한을 가능한 범위에서 한 번 더 조정한다. 비용을 맞출 수 없으면 원본으로 복귀한다. | 수정 전 WebFlux 예시는 `ALREADY_OPTIMIZED`로 돌아왔다. 수정 후 입력은 139→344토큰, 출력 상한은 800→595토큰이었고, 예약액 2,817크레딧을 유지하면서 구조화 결과를 반환했다. |
+| 코드나 인용이 섞이면 인사말도 그대로 남음 | 로컬 규칙은 코드 블록을 분리해 자연어만 정리한다. Gemini 응답은 보호된 코드와 마스킹 태그가 유지됐는지 검사한다. | `PromptOptimizerGeneralizationTest`에서 코드 원문과 요구 조건 보존을 검증한다. |
+| 입력이 늘어난 요청에서 절감 여부를 판단하기 어려움 | 원본과 옵션별로 입력과 출력 상한에 각각 단가를 적용한다. 비용이 증가하면 적용을 보류한다. | 배포 사례에서 입력 비용은 55,000크레딧 늘고 출력 비용 상한은 5,000,000크레딧 줄었다. `GeminiCompilerClientTest`는 견적을 초과하는 경우도 검증한다. |
 | SSE 취소와 오류 경합에서 중복 정산이나 홀딩 누락 위험 | `Flux.usingWhen`과 `AtomicBoolean`으로 종료 처리를 모으고 예약 응답 전 취소를 처리한다. | `StreamingSettlementTest`에서 취소·오류 경합을 검증한다. Redis와 PostgreSQL을 포함한 경우는 `GatewayContainersTest`에 있다. |
-| PostgreSQL 적재에 실패하면 원장 기록이 늦어짐 | 아웃박스를 재시도하고 실패 건을 Redis Stream의 DLQ로 격리한다. 복구한 이벤트는 동일 요청 ID로 적재한다. | 이번 로컬 실행에서 정상 요청의 `RECORDED`와 대사 `MATCHED`를 확인했다. 장애 주입과 재처리 시나리오는 `GatewayContainersTest`와 [정산 장애 대응 가이드](docs/settlement-recovery.md)에 있다. |
+| PostgreSQL 적재에 실패하면 원장 기록이 늦어짐 | 아웃박스를 재시도하고 실패 건을 Redis Stream의 DLQ로 격리한다. 복구한 이벤트는 동일 요청 ID로 적재한다. | 2026-12-14 로컬 검증에서 정상 요청의 `RECORDED`와 대사 `MATCHED`를 확인했다. 장애 주입과 재처리 시나리오는 `GatewayContainersTest`와 [정산 장애 대응 가이드](docs/settlement-recovery.md)에 있다. |
 
-## 7. 로컬 0원 실행과 테스트 검증
+## 7. 로컬 실행과 테스트 검증
 
 ### 기본 실행
 
-JDK 25와 Docker Compose를 준비한다. 외부 호출 없이 테스트하려면 `GEMINI_API_KEY`가 없는 환경에서 아래 명령을 실행한다. 기본 실행 모델은 WireMock이다.
+JDK 25와 Docker Compose를 준비한다. PowerShell에서 저장소 루트로 이동한 뒤 아래 명령으로 의존 서비스와 시연 계정을 준비한다.
 
 ```powershell
 docker compose up -d --wait postgres redis wiremock
 docker compose exec postgres psql -U gateway -d gateway -c "INSERT INTO user_credits (user_id, balance_credits) VALUES ('00000000-0000-4000-8000-000000000002', 1000000) ON CONFLICT DO NOTHING;"
-.\gradlew.bat bootRun
 ```
 
-macOS와 Linux에서는 `./gradlew bootRun`을 실행한다. 서버를 실행한 컴퓨터에서 기본 포트 `8080`의 `/actuator/health`가 `UP`을 반환하면 같은 서버의 `/privacy-chat/index.html`을 브라우저에서 연다. **예시 불러오기 → 요청 검토 → 승인 후 실행** 순으로 진행하면 검토 결과와 WireMock 실행 응답을 볼 수 있다. 결과를 보고 있을 때 **예시 불러오기**를 누르면 이전 검토가 취소된다. 포트는 `SERVER_PORT`로 변경할 수 있다. 새 데이터 볼륨은 [초기 DDL](infra/postgres/001-init.sql)을 사용한다.
+**검토 방식은 서버 시작 전에 선택한다.** 두 경우 모두 기본 승인 실행은 WireMock을 사용한다.
 
-별도 터미널에서 로컬 실행과 정산 조회를 재현할 수 있다.
+- **외부 모델 호출 없이 로컬 검토**를 하려면 `GEMINI_API_KEY`가 없는 프로세스에서 실행한다. Windows에 이미 등록했다면 새 PowerShell 창에서 `$env:GEMINI_API_KEY = $null`로 해당 창에서만 해제할 수 있다.
+- **Gemini 검토**를 하려면 게이트웨이 프로세스에 `GEMINI_API_KEY`를 제공한다. 키를 저장소, 브라우저 또는 Agent 요청 본문에 넣지 않는다. [설정 파일](src/main/resources/application.yml)의 기본 모델은 `gemini-2.5-flash`다. 이번 검증에서는 기본 주소가 HTTP 404를 반환해 아래와 같이 서버 환경 변수로 모델 주소를 바꿨다.
+
+```powershell
+# PDF와 같은 Gemini 검토 모델을 사용할 때만 설정
+$env:GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+```
+
+선택한 환경에서 Windows는 `.\gradlew.bat bootRun`, macOS와 Linux는 `./gradlew bootRun`으로 실행한다. 서버가 시작되면 기본 포트 `8080`의 `/actuator/health`에서 `UP`을 확인하고 같은 서버의 `/privacy-chat/index.html`을 연다. 포트는 `SERVER_PORT`로 변경할 수 있다. 새 데이터 볼륨에는 [초기 DDL](infra/postgres/001-init.sql)이 적용된다.
+
+### 화면에서 확인하기
+
+1. **예시 불러오기**를 누르면 WebFlux SSE 연결 종료 시 Redis 환불이 중복되는 사례가 입력된다. 기존 검토는 취소되고 입력 내용은 교체된다. 이 단계에서는 서버에 요청을 보내지 않는다. PDF의 배포 체크리스트를 재현하려면 4쪽의 원문을 직접 붙여 넣는다.
+2. **요청 검토**를 누르면 ‘적용된 최적화 내역’에서 처리 방식을 확인할 수 있다. 민트색은 Gemini API, 노란색은 로컬 규칙이다. 키가 없거나 시간 초과·호출 오류·응답 검증 실패가 발생하면 로컬로 전환한다. 로컬로 전환돼도 이미 Google에 요청이 전송됐을 수 있다.
+3. 보완 질문이 나오면 필요한 내용을 입력하고 다시 검토한다. 검토가 완료되면 프롬프트와 가려진 정보를 읽고, 같은 모델의 변화는 **OPT_2**에서 확인한다. **예상 최대 크레딧**은 시연 실행용 예약 예상액으로 모델별 비용표와 단가가 다르다.
+4. **승인 후 실행** 또는 **가명 처리 후 실행**을 선택하면 검토한 요청으로 WireMock 응답과 정산 내역을 확인할 수 있다. 비용 비교까지만 확인하려면 승인할 필요가 없다.
+
+아래 명령은 검토를 생략하고 WireMock 실행과 정산 조회만 확인한다. 계정을 준비한 뒤 별도 PowerShell 창에서 실행한다.
 
 ```powershell
 $base = 'http://127.0.0.1:8080'
@@ -184,8 +265,6 @@ $body = '{"model":"gateway","messages":[{"role":"user","content":"hello"}],"max_
 $body | curl.exe -sS -H "X-User-Id: $user" -H "Idempotency-Key: $id" -H 'Content-Type: application/json' --data-binary '@-' "$base/v1/chat/completions"
 curl.exe -sS -H "X-User-Id: $user" "$base/v1/credits/$user/settlements/$id"
 ```
-
-검토 전용 요청은 `X-Review-Only: true`를 사용한다. 민감정보 미리보기의 `428` 응답을 승인할 때는 같은 입력과 요청 ID에 `X-Privacy-Approval`을 추가한다. 인증을 켠 운영 환경에서는 등록한 프로젝트·사용자의 Bearer 토큰을 사용한다.
 
 ### 테스트와 관측 범위
 
@@ -215,18 +294,7 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 <details>
 <summary>선택 검증 및 연동</summary>
 
-**Gemini 요청 검토**를 사용하려면 서버 환경 변수 `GEMINI_API_KEY`를 설정하고 서버를 재시작한다. 키를 저장소나 브라우저에 입력하지 않는다. 웹의 **요청 검토**와 `POST /v1/chat/analyze?format=compiler-v3`에 적용된다. 기본 분석 API의 응답 계약은 유지한다.
-
-기본 모델 `gemini-2.5-flash`에 대해 Google이 사용 불가 응답(404)을 반환하면 [권장 대체 모델](https://ai.google.dev/gemini-api/docs/deprecations#gemini-25-flash-models)을 지정할 수 있다. PowerShell에서 다음 두 명령을 같은 창에서 실행한다.
-
-```powershell
-$env:GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
-.\gradlew.bat bootRun
-```
-
-Java는 [시스템 프롬프트](src/main/resources/prompts/compiler-v3.txt)와 마스킹된 요청을 전송한다. 검토 화면에서 Gemini와 로컬 규칙 중 어떤 방식으로 처리했는지 확인할 수 있다. 서버는 실행 가능한 검토 결과를 메모리에 최대 5분간 보관하며 승인 시 한 번만 사용한다.
-
-Ollama 설정은 아래 문서 전용 API와 선택 실행 프로필에 필요하다.
+아래의 Ollama 문서 검토와 임베딩은 웹 프롬프트 검토와 별개의 선택 기능이다.
 
 - **동시 홀딩과 캐시 부하.** 새 계정에 2,403크레딧을 넣고 그 UUID를 `RACE_USER_ID`로 지정한 다음 `k6 run load-tests/concurrency.js`를 실행한다. 승인 한 건과 나머지 402를 검증한다. 잔액이 있는 별도 계정 두 개를 `NO_CACHE_USER_ID`·`WARM_CACHE_USER_ID`로 설정해 `k6 run load-tests/cache.js`를 실행하면 캐시 워밍 후 WireMock 추가 호출을 비교한다.
 - **Ollama 문서 검토.** `docker compose --profile ollama up -d ollama`로 실행한 뒤 `docker compose --profile ollama exec ollama ollama pull qwen2.5:7b`로 모델을 준비한다. `POST /v1/chat/privacy/document-preview`에 `X-User-Id`와 `{"text":"..." }`를 보낸다. 실모델 평가는 `RUN_OLLAMA_PRIVACY_EVALUATION=true`를 지정한 뒤 `./gradlew test --tests '*LocalDocumentPrivacyEvaluationTest' --rerun-tasks`로 실행한다.
