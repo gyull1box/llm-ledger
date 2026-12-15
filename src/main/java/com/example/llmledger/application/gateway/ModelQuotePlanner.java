@@ -10,14 +10,24 @@ import com.example.llmledger.domain.preflight.TaskComplexity;
 import com.example.llmledger.domain.pricing.ModelTariff;
 import java.util.List;
 import org.springframework.stereotype.Component;
+import com.example.llmledger.application.port.CompilerClient;
+import org.springframework.beans.factory.annotation.Autowired;
+import reactor.core.publisher.Mono;
 
 @Component
 public final class ModelQuotePlanner {
     private final ModelPricingRegistry pricing;
+    private final CompilerClient compiler;
     private final CostComparisonCalculator costs = new CostComparisonCalculator();
 
     public ModelQuotePlanner(ModelPricingRegistry pricing) {
+        this(pricing, masked -> Mono.empty());
+    }
+
+    @Autowired
+    public ModelQuotePlanner(ModelPricingRegistry pricing, CompilerClient compiler) {
         this.pricing = pricing;
+        this.compiler = compiler;
     }
 
     PromptQuote addOptions(PromptQuote quote, PricedOptimization priced) {
@@ -49,13 +59,23 @@ public final class ModelQuotePlanner {
         var complexity = candidate.complexity();
         var light = eligibleLighter(tariff, complexity);
         candidate = candidate.costGuardStep(tariff.inputUnitPrice(), tariff.outputUnitPrice(), false);
-        var assessment = costs.assess(tariff, light, candidate.originalInputTokens(), candidate.maxTokens(),
+        var comparison = costs.calculate(tariff, light, candidate.originalInputTokens(), candidate.maxTokens(),
             candidate.optimizedInputTokens(), candidate.result().maxTokens(), candidate.originalReason());
-        return new PricedOptimization(candidate, assessment.comparison(), tariff, light, complexity);
+        return new PricedOptimization(candidate, comparison, tariff, light, complexity);
     }
 
-    public ReviewOptimization review(String model, String masked, int maxTokens) {
-        var candidate = PromptOptimization.propose(masked, maxTokens);
+    public Mono<ReviewOptimization> compile(String model, String prompt, int maxTokens) {
+        return compiledCandidate(model, prompt, maxTokens).map(candidate -> review(model, candidate));
+    }
+
+    Mono<PromptOptimization.Candidate> compiledCandidate(String model, String prompt, int maxTokens) {
+        boolean uniform = model == null || "gateway".equals(model);
+        var tariff = uniform ? pricing.find("gpt-4o").orElse(null) : pricing.require(model);
+        return tariff == null ? PromptOptimization.compile(compiler, prompt, maxTokens, 1, 1, true)
+            : PromptOptimization.compile(compiler, prompt, maxTokens, tariff.inputUnitPrice(), tariff.outputUnitPrice(), uniform);
+    }
+
+    private ReviewOptimization review(String model, PromptOptimization.Candidate candidate) {
         if (pricing.find(model).isPresent()) {
             var priced = price(model, candidate);
             return new ReviewOptimization(priced.candidate().result(), priced.comparison());

@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 /** Immutable classpath policy. Read once, never on a request's reactive path. */
 final class PreflightPolicy {
     private static final Map<String, String> MESSAGES = load("messages");
+    private static final Map<String, String> REFERENCES = load("reference");
     private static final Map<String, Pattern> RULES = load("rules").entrySet().stream()
         .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> Pattern.compile(entry.getValue())));
 
@@ -26,6 +27,10 @@ final class PreflightPolicy {
         return Objects.requireNonNull(RULES.get(key), () -> "Missing preflight rule: " + key);
     }
 
+    static String reference(String key) {
+        return REFERENCES.get(key);
+    }
+
     static String describeTechnology(String name, java.util.Set<String> present) {
         String key = "tech." + name.replace(" ", "");
         String required = MESSAGES.get(key + ".requires");
@@ -36,9 +41,9 @@ final class PreflightPolicy {
     private static Map<String, String> load(String name) {
         String path = "/preflight/" + name + ".properties";
         var entries = new Properties();
-        try (var input = PreflightPolicy.class.getResourceAsStream(path);
-             var reader = new InputStreamReader(Objects.requireNonNull(input, path), StandardCharsets.UTF_8)) {
-            entries.load(reader);
+        try (var input = PreflightPolicy.class.getResourceAsStream(path)) {
+            if (input == null && name.equals("reference")) return Map.of();
+            entries.load(new InputStreamReader(Objects.requireNonNull(input, path), StandardCharsets.UTF_8));
         } catch (IOException error) {
             throw new UncheckedIOException(path, error);
         }

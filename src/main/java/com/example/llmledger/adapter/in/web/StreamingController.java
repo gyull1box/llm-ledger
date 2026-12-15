@@ -1,18 +1,18 @@
 package com.example.llmledger.adapter.in.web;
 
 import com.example.llmledger.application.gateway.Gateway;
-import com.example.llmledger.application.gateway.PromptOptimization;
 import com.example.llmledger.domain.preflight.PromptQuote;
 import com.example.llmledger.application.gateway.CompletionExecution;
 import com.example.llmledger.application.gateway.ModelQuotePlanner;
 import com.example.llmledger.domain.preflight.CostComparison;
 import com.example.llmledger.domain.preflight.RoutingOption.Id;
-import org.springframework.beans.factory.annotation.Autowired;
 import com.example.llmledger.application.gateway.ChatInput;
 import com.example.llmledger.application.gateway.ModelRouter;
 import com.example.llmledger.application.gateway.PiiGuardService;
 import com.example.llmledger.application.gateway.StreamingSettlement.ReservationRejected;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.example.llmledger.domain.preflight.PromptCompilation;
+import com.example.llmledger.domain.preflight.FeedbackType;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -44,17 +44,8 @@ public final class StreamingController {
     private final ModelQuotePlanner quotePlanner;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public StreamingController(Gateway gateway) {
-        this(gateway, null);
-    }
-
-    public StreamingController(Gateway gateway, CompletionExecution execution) {
-        this(gateway, execution, null, null);
-    }
-
-    @Autowired
-    StreamingController(Gateway gateway, CompletionExecution execution, DeliveryAcknowledgements acknowledgements,
-                        ModelQuotePlanner quotePlanner) {
+    public StreamingController(Gateway gateway, CompletionExecution execution, DeliveryAcknowledgements acknowledgements,
+                               ModelQuotePlanner quotePlanner) {
         this.gateway = gateway;
         this.execution = execution;
         this.acknowledgements = acknowledgements;
@@ -118,38 +109,65 @@ public final class StreamingController {
         String privacyAction = json.writeValueAsString(new PrivacyAction(request.model(), request.maxTokens(),
             request.stream(), clientAck, cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization()));
         String approval = exchange.getRequest().getHeaders().getFirst("X-Privacy-Approval");
-        int maxTokens = request.maxTokens();
-        ChatInput plannedInput = input;
-        if (reviewOnly || reviewedExecution) {
-            if (clientAck || request.quoteId() != null || request.selectedOptionId() != null
-                    || Boolean.TRUE.equals(request.acceptOptimization()) || input.messages().size() != 1
-                    || !input.messages().getFirst().role().equals("user")) {
-                return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported review options"));
-            }
-            String reviewedAction = "structured-preview\n" + privacyAction;
-            var review = PiiGuardService.review(userId, requestId, reviewedAction, input, null);
-            String prompt = input.messages().getFirst().content();
-            var optimization = quotePlanner == null
-                ? new ModelQuotePlanner.ReviewOptimization(PromptOptimization.legacyPreview(prompt, maxTokens), null)
-                : quotePlanner.review(request.model(), prompt, maxTokens);
-            var optimized = optimization.result();
-            plannedInput = ChatInput.text(optimized.prompt());
-            maxTokens = optimized.maxTokens();
-            boolean approvalMissing = review != null && (approval == null
-                || PiiGuardService.review(userId, requestId, reviewedAction, input, approval) != null);
-            if (reviewOnly || approvalMissing) {
-                long credits = execution == null ? gateway.estimateHold(plannedInput, maxTokens)
-                    : execution.estimateHold(request.model(), plannedInput, maxTokens);
-                String message = approvalMissing && approval != null
-                    ? "이전 승인을 사용할 수 없습니다. 새 미리보기를 확인해 주세요." : null;
-                return Mono.just(ResponseEntity.status(review == null ? HttpStatus.OK : HttpStatus.PRECONDITION_REQUIRED)
-                    .cacheControl(org.springframework.http.CacheControl.noStore())
-                    .body(new CompletionReview(plannedInput, review, credits, message, optimization.comparison(), optimized.feedback())));
-            }
-            cache = cache && review == null;
-        } else {
+        if (!(reviewOnly || reviewedExecution)) {
             requirePrivacyApproval(userId, requestId, privacyAction, input, approval);
+            return execute(requestId, userId, hash, request, input, request.maxTokens(), cache, clientAck, completionId, created);
         }
+        if (clientAck || request.quoteId() != null || request.selectedOptionId() != null
+                || Boolean.TRUE.equals(request.acceptOptimization()) || input.messages().size() != 1
+                || !input.messages().getFirst().role().equals("user")) {
+            return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported review options"));
+        }
+        String reviewedAction = "structured-preview\n" + privacyAction;
+        var review = PiiGuardService.review(userId, requestId, reviewedAction, input, null);
+        boolean approvalMissing = review != null && (approval == null
+            || PiiGuardService.review(userId, requestId, reviewedAction, input, approval) != null);
+        var key = new ReviewKey(userId, requestId, originalHash);
+        if (!reviewOnly && !approvalMissing) {
+            var saved = previews.remove(key);
+            if (saved == null || !saved.expiresAt().isAfter(Instant.now())) {
+                return Mono.error(new ResponseStatusException(HttpStatus.CONFLICT, "Review expired"));
+            }
+            return execute(requestId, userId, hash, request, ChatInput.text(saved.prompt()), saved.cap(),
+                cache && review == null, false, completionId, created);
+        }
+        String prompt = input.messages().getFirst().content();
+        return quotePlanner.compile(request.model(), prompt, request.maxTokens()).map(optimization -> {
+            var optimized = optimization.result();
+            var plannedInput = ChatInput.text(optimized.prompt());
+            long credits = execution == null ? gateway.estimateHold(plannedInput, optimized.maxTokens())
+                : execution.estimateHold(request.model(), plannedInput, optimized.maxTokens());
+            previews.remove(key);
+            if (optimized.feedback().stream().noneMatch(f -> switch (f.type()) {
+                case BROAD_REQUEST, COST_GUARD -> true;
+                default -> false;
+            })) {
+                if (previews.size() >= 1024) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+                previews.put(key, new Preview(optimized.prompt(), optimized.maxTokens(), Instant.now().plusSeconds(300)));
+            }
+            String message = approvalMissing && approval != null
+                ? "이전 승인을 사용할 수 없습니다. 새 미리보기를 확인해 주세요." : null;
+            return ResponseEntity.status(review == null ? HttpStatus.OK : HttpStatus.PRECONDITION_REQUIRED)
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(new CompletionReview(plannedInput, review, credits, message, optimization.comparison(), optimized.feedback()));
+        });
+    }
+
+    // Retain only the masked result and approved output cap. Never recompile on approval.
+    private record ReviewKey(UUID userId, UUID requestId, String originalHash) {}
+    private record Preview(String prompt, int cap, Instant expiresAt) {}
+    private final java.util.concurrent.ConcurrentMap<ReviewKey, Preview> previews = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 30000)
+    void discardExpiredPreviews() {
+        var now = Instant.now();
+        previews.values().removeIf(saved -> !saved.expiresAt().isAfter(now));
+    }
+
+    private Mono<ResponseEntity<?>> execute(UUID requestId, UUID userId, String hash, CompletionRequest request,
+                                            ChatInput plannedInput, int maxTokens, boolean cache, boolean clientAck,
+                                            String completionId, long created) {
         var command = new CompletionExecution.Command(requestId, userId, hash, request.model(), plannedInput,
             maxTokens, cache, request.quoteId(), request.selectedOptionId(), request.acceptOptimization());
         var modelInput = plannedInput;
@@ -266,7 +284,15 @@ public final class StreamingController {
     public record CompletionReview(ChatInput maskedInput, PiiGuardService.Review review, long estimatedHoldCredits,
                                    String message,
                                    @JsonInclude(JsonInclude.Include.NON_NULL) CostComparison costComparison,
-                                   List<PromptQuote.Feedback> feedback) {}
+                                   List<PromptQuote.Feedback> feedback) {
+        @JsonProperty("displayTags")
+        public java.util.Map<String, String> displayTags() {
+            boolean remote = feedback.stream().anyMatch(f -> f.type() == FeedbackType.COMPILER_SOURCE
+                && f.message().equals("GEMINI"));
+            var transport = remote && review != null ? review.maskedInput() : maskedInput;
+            return PromptCompilation.displayTags(transport.messages().getFirst().content());
+        }
+    }
 
     public record PrivacyOption(String id, String label) {}
 

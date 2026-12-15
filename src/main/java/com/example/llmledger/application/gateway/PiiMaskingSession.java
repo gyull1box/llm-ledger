@@ -21,17 +21,38 @@ final class PiiMaskingSession implements AutoCloseable {
     private boolean closed;
 
     PiiMaskingSession(ChatInput input) {
+        this(input, false);
+    }
+
+    PiiMaskingSession(ChatInput input, boolean preflight) {
         Set<String> reserved = new HashSet<>();
         input.messages().forEach(turn -> PiiDetector.PLACEHOLDER.matcher(turn.content())
             .results().map(MatchResult::group).forEach(reserved::add));
         Map<String, Integer> sequence = new HashMap<>();
         Map<Identifier, String> assigned = new HashMap<>();
-        var maskedTurns = input.messages().stream().map(turn -> new ChatInput.Turn(turn.role(),
-            PiiDetector.SENSITIVE.matcher(turn.content()).replaceAll(hit -> {
+        java.util.function.BiFunction<String, String, String> mask = (prefix, value) ->
+            assigned.computeIfAbsent(new Identifier(prefix, value), ignored -> {
+                String token;
+                do {
+                    token = "<" + prefix + "_" + sequence.merge(prefix, 1, Integer::sum) + ">";
+                } while (reserved.contains(token));
+                if (prefix.equals("UNKNOWN")) token = "[REDACTED_UNKNOWN]";
+                originals.put(token, switch (prefix) {
+                    case "API_KEY", "PASSWORD", "HOST", "LINK", "ORDER_ID", "TABLE", "COLUMN", "DATABASE", "PATH", "UNKNOWN" -> token;
+                    default -> value;
+                });
+                return token;
+            });
+        var maskedTurns = input.messages().stream().map(turn -> {
+            String content = PiiDetector.SENSITIVE.matcher(turn.content()).replaceAll(hit -> {
                 String type = java.util.Arrays.stream(PiiDetector.TYPES).filter(name -> hit.group(name) != null)
                     .findFirst().orElseThrow();
                 String value = hit.group(type);
                 String prefix = switch (type) {
+                    case "HONORIFIC", "NAMED" -> "NAME";
+                    case "RANDOMID" -> "UNKNOWN";
+                    case "PRIVATEIP" -> "HOST";
+                    case "DBURL", "SECRET" -> "PASSWORD";
                     case "APIKEY" -> "API_KEY";
                     case "LABELEDEMAIL" -> "EMAIL";
                     case "LABELEDPHONE" -> "PHONE";
@@ -41,23 +62,20 @@ final class PiiMaskingSession implements AutoCloseable {
                     case "QUASIRESIDENCE", "INITIAL" -> "QUASI";
                     default -> type;
                 };
-                String replacement = assigned.computeIfAbsent(new Identifier(prefix, value), ignored -> {
-                    String token;
-                    do {
-                        token = "<" + prefix + "_" + sequence.merge(prefix, 1, Integer::sum) + ">";
-                    } while (reserved.contains(token));
-                    originals.put(token, switch (prefix) {
-                        case "PASSWORD", "HOST" -> token;
-                        default -> value;
-                    });
-                    return token;
-                });
+                String replacement = mask.apply(prefix, value);
                 String label = hit.group().substring(0, hit.start(type) - hit.start());
                 return Matcher.quoteReplacement(label + replacement);
-            }))).toList();
+            });
+            return new ChatInput.Turn(turn.role(), preflight ? ReviewIdentifiers.mask(content, mask) : content);
+        }).toList();
         Map<String, String> knownEntities = new HashMap<>();
         assigned.forEach((identifier, token) -> {
-            if (identifier.type().equals("NAME") || identifier.type().equals("ORG")) {
+            if (identifier.type().equals("NAME") || identifier.type().equals("ORG")
+                    || preflight && switch (identifier.type()) {
+                        case "PATH", "TABLE", "COLUMN", "DATABASE", "UNKNOWN" -> true;
+                        case "ORDER_ID" -> identifier.value().matches(".*[a-zA-Z_-].*");
+                        default -> false;
+                    }) {
                 knownEntities.merge(identifier.value(), token, (first, second) ->
                     first.startsWith("<NAME_") ? first : second);
             }
@@ -69,8 +87,8 @@ final class PiiMaskingSession implements AutoCloseable {
         String alternatives = knownEntities.keySet().stream()
             .sorted(java.util.Comparator.comparingInt(String::length).reversed())
             .map(Pattern::quote).collect(java.util.stream.Collectors.joining("|"));
-        var repeated = Pattern.compile("(?<![\\p{L}\\p{N}_])(?:" + alternatives + ")"
-            + "(?=(?:에게|으로|에서|은|는|이|가|을|를|의|과|와|도|님)?(?![\\p{L}\\p{N}_]))");
+        var repeated = Pattern.compile("(?<![\\p{L}\\p{N}_<])(?:" + alternatives + ")"
+            + "(?=(?:에게|으로|에서|은|는|이|가|을|를|의|과|와|도|님|로|이고|입니다)?(?![\\p{L}\\p{N}_>]))");
         maskedInput = new ChatInput(maskedTurns.stream().map(turn -> new ChatInput.Turn(turn.role(),
             repeated.matcher(turn.content()).replaceAll(hit ->
                 Matcher.quoteReplacement(knownEntities.get(hit.group()))))).toList());
@@ -82,6 +100,34 @@ final class PiiMaskingSession implements AutoCloseable {
 
     boolean hasSensitiveData() {
         return !originals.isEmpty();
+    }
+
+    String maskingSummary() {
+        var counts = new LinkedHashMap<String, Integer>();
+        for (String token : originals.keySet()) {
+            String type = token.startsWith("[") ? "UNKNOWN" : token.substring(1, token.lastIndexOf('_'));
+            String label = switch (type) {
+                case "NAME" -> "이름";
+                case "PHONE" -> "전화번호";
+                case "EMAIL" -> "이메일";
+                case "RRN" -> "주민등록번호";
+                case "ACCOUNT" -> "계좌번호";
+                case "CAR_NUMBER" -> "차량번호";
+                case "ORG" -> "기관명";
+                case "HOST" -> "호스트";
+                case "ORDER_ID" -> "주문·식별 번호";
+                case "COLUMN" -> "컬럼";
+                case "TABLE" -> "테이블";
+                case "DATABASE" -> "데이터베이스명";
+                case "PATH" -> "서버 경로";
+                case "PASSWORD", "API_KEY" -> "인증·접속 정보";
+                case "UNKNOWN" -> "미확인 식별자";
+                default -> "개인정보";
+            };
+            counts.merge(label, 1, Integer::sum);
+        }
+        return counts.entrySet().stream().map(e -> e.getKey() + " " + e.getValue() + "건")
+            .collect(java.util.stream.Collectors.joining(", ")) + " 마스킹";
     }
 
     boolean hasType(String type) {

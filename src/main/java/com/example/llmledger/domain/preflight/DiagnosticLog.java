@@ -34,8 +34,12 @@ record DiagnosticLog(List<String> lines) {
     }
 
     List<String> evidence() {
+        boolean failure = lines.stream().anyMatch(line -> line.matches(".*\\b(?:ERROR|FATAL|WARN)\\b.*"));
         var evidence = lines.stream().map(line -> OMITTED.matcher(line).replaceFirst(""))
-            .filter(line -> !line.endsWith(" INFO") && !line.equals("INFO")).toList();
+            .filter(line -> !line.endsWith(" INFO") && !line.equals("INFO"))
+            .filter(line -> !failure || !line.matches(".*\\b(?:INFO|DEBUG|TRACE)\\b.*")
+                || line.matches(".*(?:=|<[A-Z_]+_\\d+>|Exception|Error|\\b[45]\\d\\d\\b).*"))
+            .distinct().toList();
         return evidence.isEmpty() ? lines : evidence;
     }
 }

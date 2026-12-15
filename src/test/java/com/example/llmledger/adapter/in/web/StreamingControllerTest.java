@@ -11,12 +11,55 @@ import com.example.llmledger.domain.settlement.Settlement;
 import com.example.llmledger.domain.settlement.Settlement.Hold;
 import java.util.UUID;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import com.example.llmledger.application.gateway.ModelQuotePlanner;
+import com.example.llmledger.application.gateway.ModelPricingRegistry;
+import com.example.llmledger.application.gateway.ModelPricingProperties;
+import com.example.llmledger.domain.preflight.PromptCompilation.Compilation;
+import com.example.llmledger.domain.pricing.LlmProvider;
+import com.example.llmledger.domain.pricing.ModelTariff;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 
 class StreamingControllerTest {
+    private final ModelPricingRegistry prices = new ModelPricingRegistry(new ModelPricingProperties("test", List.of(
+        new ModelTariff("gpt-4o", LlmProvider.OPENAI, 2500, 10000, 1250))));
+
+    @Test
+    void approvalUsesTheSameMaskedPlanAndDoesNotCompileAgain() {
+        var calls = new AtomicInteger();
+        var planner = new ModelQuotePlanner(prices, masked -> {
+            assertEquals("연락처 [PII_PHONE]으로 문의 절차 안내문 작성해줘", masked);
+            calls.incrementAndGet();
+            return Mono.just(new Compilation("COMPLETED", "문의 절차 안내", List.of("MODE_2", "보안 검사"),
+                List.of(), "# Role\n상담 담당자\n# Task\n문의 절차 안내\n# Constraints\n- 연락처 [PII_PHONE] 포함"));
+        });
+        var gateway = new Gateway(new CreditReservations() {
+            public Mono<Decision> reserve(Hold hold) { return Mono.just(Decision.INSUFFICIENT); }
+            public Mono<Void> settle(Settlement settlement) { return Mono.error(new AssertionError()); }
+        }, new SpringAiModels("http://127.0.0.1:8089/v1", "fixture-key", "primary-mock", "wiremock",
+            "http://127.0.0.1:8089/v1", "fallback-mock", "http://127.0.0.1:11434", "qwen2.5:0.5b"),
+            null, null, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        var client = WebTestClient.bindToController(new StreamingController(gateway, null, null, planner)).build();
+        String requestId = UUID.randomUUID().toString();
+        String userId = UUID.randomUUID().toString();
+        String request = """
+            {"model":"gateway","messages":[{"role":"user","content":"연락처 02-000-0000으로 문의 절차 안내문 작성해줘"}],"max_tokens":800,"stream":true}
+            """;
+        var result = completion(client, userId, requestId, request)
+            .header("X-Review-Only", "true").header("X-Optimize-Reviewed", "true")
+            .exchange().expectStatus().isEqualTo(428)
+            .expectBody(StreamingController.CompletionReview.class).returnResult().getResponseBody();
+        assertEquals("[PII_PHONE]", result.displayTags().get("<PHONE_1>"));
+        completion(client, userId, requestId, request).header("X-Optimize-Reviewed", "true")
+            .header("X-Privacy-Approval", result.review().approvalId())
+            .exchange().expectStatus().isEqualTo(402);
+        assertEquals(1, calls.get());
+    }
+
     @Test
     void checksPrivacyAndCreditsBeforeSseIsCommitted() {
         var reservations = new CreditReservations() {
@@ -36,7 +79,8 @@ class StreamingControllerTest {
         var gateway = new Gateway(reservations, models,
             new LocalEmbeddings("hash", "nomic-embed-text", "http://127.0.0.1:11434"),
             new SemanticCache(null), Duration.ofMillis(750), Duration.ofSeconds(10));
-        var client = WebTestClient.bindToController(new StreamingController(gateway)).build();
+        var client = WebTestClient.bindToController(
+            new StreamingController(gateway, null, null, new ModelQuotePlanner(prices))).build();
 
         client.post().uri("/v1/chat/completions")
             .header("Idempotency-Key", UUID.randomUUID().toString())
@@ -74,7 +118,8 @@ class StreamingControllerTest {
 
     @Test
     void legacyStreamReturnsReviewBeforeInvokingGateway() {
-        var client = WebTestClient.bindToController(new StreamingController(null)).build();
+        var client = WebTestClient.bindToController(
+            new StreamingController(null, null, null, new ModelQuotePlanner(prices))).build();
         var review = client.post().uri("/api/v1/chat/stream")
             .header("Idempotency-Key", UUID.randomUUID().toString())
             .header("X-User-Id", UUID.randomUUID().toString())

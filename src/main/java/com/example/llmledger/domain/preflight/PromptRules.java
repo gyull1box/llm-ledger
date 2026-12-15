@@ -56,20 +56,16 @@ public final class PromptRules {
     private static final int COMPARISON_WITH_CODE_MAX_TOKENS = 640;
 
     public Result analyze(String original, int maxTokens) {
-        return optimize(original, maxTokens, Mode.STRUCTURED, Integer.MAX_VALUE);
+        return optimize(original, maxTokens, Mode.STRUCTURED);
     }
 
     public Result compact(String original, int maxTokens) {
-        return optimize(original, maxTokens, Mode.COMPACT, Integer.MAX_VALUE);
+        return optimize(original, maxTokens, Mode.COMPACT);
     }
 
-    public Result adaptive(String original, int maxTokens, int inputTokens) {
-        return optimize(original, maxTokens, Mode.ADAPTIVE, inputTokens);
-    }
-
-    private Result optimize(String original, int maxTokens, Mode mode, int inputTokens) {
+    private Result optimize(String original, int maxTokens, Mode mode) {
         var prepared = clean(protect(original));
-        return format(classify(prepared, inputTokens), maxTokens, mode);
+        return format(classify(prepared, Integer.MAX_VALUE), maxTokens, mode);
     }
 
     public ProtectedPrompt protect(String masked) {
@@ -83,8 +79,24 @@ public final class PromptRules {
         boolean noiseRemoved = false;
         boolean duplicate = false;
         String markedInput = separated.proseBoundaries();
+        var source = rule("review.source").matcher(markedInput);
+        String data = "";
+        String sourceText = "";
+        boolean isolated = false;
+        if (source.find() && source.start() > 0) {
+            String instruction = markedInput.substring(0, source.start());
+            boolean editing = Proofreading.requested(instruction);
+            isolated = !editing && !separated.hasCode() && InstructionList.refersToSource(instruction);
+            if (isolated || editing) {
+                data = markedInput.substring(source.start());
+                markedInput = instruction;
+                String value = data.substring(source.end() - source.start()).strip();
+                if (isolated && !rule("field.empty").matcher(value).matches()) sourceText = value;
+            }
+        }
         boolean diagnostic = markedInput.lines().anyMatch(DiagnosticLog::isLine)
-            && markedInput.lines().anyMatch(line -> !DiagnosticLog.isLine(line) && CODE.matcher(line).find());
+            && markedInput.lines().anyMatch(line -> !DiagnosticLog.isLine(line)
+                && (CODE.matcher(line).find() || rule("evidence.reference").matcher(line).find()));
         var logLines = new ArrayList<String>();
         var boundaries = diagnostic || HEADING.matcher(markedInput).find() ? LINES : SENTENCES;
         for (String raw : boundaries.split(markedInput.strip())) {
@@ -96,6 +108,8 @@ public final class PromptRules {
             String sentence = raw.strip();
             String cleaned = LEADING_NOISE.matcher(sentence).replaceFirst("");
             if (!preservesLiterals(sentence)) {
+                if (!PROTECTED_TOKEN.matcher(sentence).find() && (rule("prompt.small-talk").matcher(cleaned).matches()
+                        || rule("prompt.aside").matcher(cleaned).matches())) cleaned = "";
                 cleaned = EMOTION.matcher(cleaned).replaceAll("");
                 cleaned = IncidentPhrasing.clean(cleaned);
             }
@@ -118,8 +132,9 @@ public final class PromptRules {
                 }
             }
         }
-        String marked = noiseRemoved || duplicate ? String.join("\n", lines) : markedInput;
-        String prose = separated.prose(marked).strip();
+        String instructions = noiseRemoved || duplicate ? String.join("\n", lines) : markedInput;
+        String marked = instructions + data;
+        String prose = separated.prose(isolated ? instructions : marked).strip();
         if (diagnostic) {
             prose = String.join("\n", prose.lines().filter(line -> !DiagnosticLog.isLine(line)).toList());
         }
@@ -134,24 +149,26 @@ public final class PromptRules {
             feedback.add(new Feedback(REDUNDANCY_DETECTED, text("feedback.duplicate")));
         }
         return new Prepared(input, separated.restoreInPlace(marked), prose, sentences, List.copyOf(feedback),
-            new DiagnosticLog(List.copyOf(logLines)));
+            new DiagnosticLog(List.copyOf(logLines)), sourceText);
     }
 
     public Classified classify(Prepared prepared, int inputTokens) {
         String prose = prepared.prose();
         boolean hasCode = prepared.input().code().hasCode();
         boolean lookup = lookupIsPrimary(prepared.sentences());
-        var intent = classifyIntent(prose, hasCode || prepared.log().present(), lookup,
+        var diagnostic = EvidenceRequest.extract(prepared);
+        var intent = diagnostic.isPresent() ? Intent.ANALYSIS_DEBUG : classifyIntent(prose, hasCode || prepared.log().present(), lookup,
             prepared.sentences().stream().anyMatch(clause -> RequestClauses.explanation(clause).isPresent()));
         var context = ImplementationContext.analyze(prepared);
         boolean implementation = context.requested();
-        if (implementation && intent != Intent.COMPARISON_DECISION) {
+        if (implementation && diagnostic.isEmpty() && intent != Intent.COMPARISON_DECISION) {
             intent = Intent.GENERATION_DRAFT;
         }
         boolean architecture = intent == Intent.GENERATION_DRAFT && PromptDetails.requestsArchitecture(prose)
             && (!implementation || rule("prompt.design").matcher(prose).find());
         var complexity = new TaskComplexityClassifier().classify(prepared.cleanedText(), inputTokens);
-        return new Classified(prepared, intent, architecture, context, complexity, inputTokens);
+        return new Classified(prepared, intent, architecture, context, RequestFocus.inspect(prepared),
+            CreationRequest.inspect(prepared.sentences()), InstructionList.parse(prepared), complexity, inputTokens, diagnostic);
     }
 
     public Result format(Classified classified, int maxTokens) {
@@ -163,14 +180,27 @@ public final class PromptRules {
         String prose = prepared.prose();
         var separated = prepared.input().code();
         var feedback = prepared.feedback();
+        var missing = Clarification.essential(classified, maxTokens);
+        if (missing.isPresent()) return missing.get();
+        if (!prepared.sourceText().isBlank()) {
+            var list = classified.instructions();
+            if (list.tasks().isEmpty()) return Clarification.unparsed(prepared, maxTokens);
+            var notes = new ArrayList<>(feedback);
+            notes.add(new Feedback(CONTEXT_REORDERED, "자료 가공 · 요청 작업과 원문 분리"));
+            return new Result(list.sourcePrompt(prepared.sourceText()), halfBudget(maxTokens), new Quality(90, 100), notes);
+        }
+        if (classified.diagnostic().isPresent()) {
+            return classified.diagnostic().get().render(prepared, maxTokens);
+        }
+        if (!separated.hasCode() && !prepared.log().present() && !HEADING.matcher(prose).find()) {
+            var review = Proofreading.review(prepared, maxTokens);
+            if (review.isPresent()) return review.get();
+        }
         var clarification = Clarification.assess(classified, maxTokens);
         if (clarification.isPresent()) {
             return clarification.get();
         }
-        if (ReadmeAuditRules.isStructured(prose)) {
-            return new Result(prepared.cleanedText(), maxTokens, new Quality(100, 100), feedback);
-        }
-        if (!prepared.log().present() && ReadmeAuditRules.matches(prose)) {
+        if (!HEADING.matcher(prose).find() && !prepared.log().present() && ReadmeAuditRules.matches(prose)) {
             int budget = mode == Mode.ADAPTIVE ? halfBudget(maxTokens) : maxTokens;
             var readme = ReadmeAuditRules.optimize(prose, budget);
             return separated.appendCode(new Result(readme.prompt(), budget, readme.quality(),
@@ -181,6 +211,40 @@ public final class PromptRules {
             return passthrough(prepared, maxTokens, maxTokens, hasHeading);
         }
         if (!separated.hasCode() && !prepared.log().present()) {
+            var directive = ExecutionBrief.extract(prepared);
+            if (directive.isPresent()) {
+                var brief = directive.get();
+                var notes = new ArrayList<>(feedback);
+                notes.add(new Feedback(CONTEXT_REORDERED, brief.summary()));
+                return new Result(brief.markdown(), halfBudget(maxTokens), new Quality(90, 100), notes);
+            }
+            var instructions = classified.instructions();
+            if (instructions.refined() && !classified.architecture() && !classified.context().requested()
+                    && !preservesLiterals(prose) && instructions.tasks().size() == 1 && !hasExplicitFormat(prose)) {
+                var refined = InstructionBrief.from(classified);
+                if (refined.isPresent()) {
+                    var plan = refined.get();
+                    var notes = new ArrayList<>(feedback);
+                    notes.add(new Feedback(CONTEXT_REORDERED, plan.summary() + " 및 모호한 표현을 작성 기준으로 변환"));
+                    return new Result(plan.markdown(), halfBudget(maxTokens), new Quality(90, 100), notes);
+                }
+            }
+            if (instructions.structured() && !classified.architecture() && !classified.context().requested()
+                    && !preservesLiterals(prose)) {
+                return compose(prepared, maxTokens, "요청 작업과 필수 조건 구분", String.join(" → ", instructions.tasks()), instructions.constraints(),
+                    List.of("구성: 요청 순서에 따라 각 결과를 구분하여 제시"));
+            }
+            if (!classified.architecture() && !classified.context().requested() && !preservesLiterals(prose)) {
+                var brief = WritingBrief.extract(prepared);
+                if (brief.isPresent()) {
+                    var plan = brief.get();
+                    return compose(prepared, maxTokens, "문안 작성 · 배경과 출력 조건 구분", plan.goal(), plan.facts(), plan.outputs());
+                }
+            }
+            if (!classified.context().requested() && classified.creation().labeledOnly(prepared.sentences())) {
+                return compose(prepared, maxTokens, "결과물 생성 · 목적과 입력 조건 구분", classified.creation().object() + " 생성",
+                    classified.creation().fields(), List.of("구성: 요청 조건을 반영한 결과물"));
+            }
             var focused = OrderAmountReview.format(prose).or(() -> RedisConnectionReview.format(prose));
             if (focused.isPresent()) {
                 var notes = new ArrayList<>(feedback);
@@ -221,6 +285,20 @@ public final class PromptRules {
         return separated.appendCode(result);
     }
 
+    private static Result compose(Prepared prepared, int maxTokens, String summary, String goal, List<String> conditions, List<String> format) {
+        var slots = new EnumMap<Slot, List<String>>(Slot.class);
+        slots.put(Slot.GOAL, List.of(text("label.goal") + goal));
+        slots.put(Slot.CONSTRAINT, conditions.isEmpty() ? List.of(CONCISE) :
+            conditions.stream().map(line -> line.startsWith("원문: ") ? line : NounPhraseNormalizer.finish(line)).distinct().toList());
+        slots.put(Slot.FORMAT, format);
+        if (slots.values().stream().flatMap(List::stream).anyMatch(NounPhraseNormalizer::unresolved)) {
+            return Clarification.unparsed(prepared, maxTokens);
+        }
+        var notes = new ArrayList<>(prepared.feedback());
+        notes.add(new Feedback(CONTEXT_REORDERED, summary));
+        return new Result(render(slots, true), halfBudget(maxTokens), new Quality(90, 100), notes);
+    }
+
     private static int halfBudget(int maxTokens) {
         return Math.min(maxTokens, Math.max(300, maxTokens / 2));
     }
@@ -256,7 +334,8 @@ public final class PromptRules {
         return prepared.sentences().size() == 1 && comparable.codePointCount(0, comparable.length()) <= 60
             && !BROAD.matcher(text).matches()
             && !hasExplicitFormat(text) && !PromptDetails.hasTechnicalDetails(text)
-            && (CLEAR_REQUEST.matcher(text).matches() || text.length() > 12 && !requestNeedsStructure(text));
+            && (CLEAR_REQUEST.matcher(text).matches()
+                || rule("check.action-tail").matcher(text).find() && !requestNeedsStructure(text));
     }
 
     private static boolean requestNeedsStructure(String text) {
@@ -286,6 +365,9 @@ public final class PromptRules {
         boolean courtesyRemoved = feedback.stream().anyMatch(item -> item.type() == BOILERPLATE_REMOVED);
         boolean duplicate = feedback.stream().anyMatch(item -> item.type() == REDUNDANCY_DETECTED);
         var log = prepared.log();
+        if (log.present() && log.evidence().size() < log.lines().size()) {
+            feedback.add(new Feedback(REDUNDANCY_DETECTED, "반복 로그와 정보성 메시지 축약"));
+        }
         boolean vague = unique.stream().anyMatch(sentence -> VAGUE.matcher(sentence).find());
         if (vague) {
             feedback.add(new Feedback(MISSING_CONSTRAINTS, text("feedback.length")));
@@ -334,6 +416,7 @@ public final class PromptRules {
         String cleaned = String.join("\n", unique);
         boolean explicitFormat = !formats.isEmpty();
         boolean architectureRequest = classified.architecture();
+        boolean suggestions = !implementation && !architectureRequest && classified.focus().requestsSuggestions();
         var intent = classified.intent();
         var explanation = contentSentences.stream().map(RequestClauses::explanation)
             .flatMap(java.util.Optional::stream).findFirst();
@@ -344,6 +427,8 @@ public final class PromptRules {
                 defaultFormat = PromptDetails.ARCHITECTURE_FORMAT;
             } else if (implementation) {
                 defaultFormat = text("format.implementation");
+            } else if (suggestions) {
+                defaultFormat = text("format.outcome");
             } else if (intent == Intent.COMPARISON_DECISION && PromptDetails.hasNamedComparison(cleaned)) {
                 defaultFormat = text("format.comparison");
             } else if (log.present()) {
@@ -367,6 +452,7 @@ public final class PromptRules {
             var audience = goals.stream().filter(goal -> AUDIENCE.matcher(goal).find()).toList();
             var objectives = goals.stream().filter(goal -> !audience.contains(goal)).toList();
             var details = implementation ? classified.context().details(requirements)
+                : suggestions ? classified.focus().details(requirements)
                 : PromptDetails.extract(String.join("\n", requirements), objectives, requirements, intent.title,
                     architectureRequest, prepared.input().code().blocks());
             var conditions = slots.get(Slot.CONSTRAINT);
@@ -422,6 +508,14 @@ public final class PromptRules {
             conditions.removeIf(condition -> !representedContents.add(PromptDetails.contentKey(condition)));
             // Validate each natural-language slot before merging. Never rewrite a log or a code block.
             if (slots.values().stream().flatMap(List::stream).anyMatch(NounPhraseNormalizer::unresolved)) {
+                if (!hasCode && !log.present() && !implementation && !classified.architecture()) {
+                    var recovery = InstructionBrief.from(classified);
+                    if (recovery.isPresent()) {
+                        var brief = recovery.get();
+                        feedback.add(new Feedback(CONTEXT_REORDERED, brief.summary()));
+                        return new Result(brief.markdown(), halfBudget(maxTokens), new Quality(90, 100), feedback);
+                    }
+                }
                 return Clarification.unparsed(prepared, maxTokens);
             }
             mergeRelatedConditions(conditions);
@@ -429,7 +523,7 @@ public final class PromptRules {
         String optimized = structured ? render(slots, enrich) : cleaned;
         if (!optimized.equals(cleaned)) {
             String evidence = implementation ? classified.context().evidence() : "";
-            feedback.add(new Feedback(CONTEXT_REORDERED, evidence.isEmpty() ? text("feedback.structured")
+            feedback.add(new Feedback(CONTEXT_REORDERED, evidence.isEmpty() ? (classified.architecture() ? "설계" : intent.title) + " · " + text("feedback.structured")
                 : text("feedback.evidence").formatted(evidence)));
         }
 
@@ -643,10 +737,11 @@ public final class PromptRules {
     public record ProtectedPrompt(String protectedText, CodeBlockPreservingOptimizer.SeparatedPrompt code) {}
 
     public record Prepared(ProtectedPrompt input, String cleanedText, String prose, List<String> sentences,
-                           List<Feedback> feedback, DiagnosticLog log) {}
+                           List<Feedback> feedback, DiagnosticLog log, String sourceText) {}
 
-    public record Classified(Prepared prepared, Intent intent, boolean architecture, ImplementationContext context, TaskComplexity complexity,
-                             int inputTokens) {}
+    public record Classified(Prepared prepared, Intent intent, boolean architecture, ImplementationContext context,
+                             RequestFocus focus, CreationRequest creation, InstructionList instructions,
+                             TaskComplexity complexity, int inputTokens, java.util.Optional<EvidenceRequest> diagnostic) {}
     public record Result(String prompt, int maxTokens, Quality quality, List<Feedback> feedback) {
         public Result {
             feedback = List.copyOf(feedback);

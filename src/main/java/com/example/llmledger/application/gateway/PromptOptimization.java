@@ -6,6 +6,11 @@ import com.example.llmledger.domain.preflight.PromptQuote.Estimate;
 import com.example.llmledger.domain.preflight.PromptQuote.Feedback;
 import com.example.llmledger.domain.preflight.PromptQuote.Quality;
 import com.example.llmledger.domain.preflight.PromptRules;
+import com.example.llmledger.domain.preflight.PromptCompiler;
+import com.example.llmledger.application.port.CompilerClient;
+import com.example.llmledger.domain.preflight.PromptCompilation;
+import reactor.core.publisher.Mono;
+import com.example.llmledger.domain.preflight.TaskComplexityClassifier;
 import com.example.llmledger.domain.preflight.TaskComplexity;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,12 +27,82 @@ public final class PromptOptimization {
         return formatStep(classifyStep(cleanNoiseStep(protectStep(original, maxTokens))));
     }
 
+    static Mono<Candidate> compile(CompilerClient client, String original, int maxTokens,
+                                   long inputRate, long outputRate, boolean uniformGuard) {
+        return Mono.defer(() -> {
+            var context = protectStep(original, maxTokens);
+            String masked = PromptCompilation.standardize(context.step().protectedText());
+            return Mono.defer(() -> client.compile(masked))
+                .filter(response -> response.prompt() == null || PromptCompiler.preservesProtectedData(masked, response.prompt()))
+                .onErrorResume(error -> Mono.empty())
+                .map(response -> remote(context, masked, response))
+                .switchIfEmpty(Mono.fromSupplier(() -> local(context, inputRate, outputRate, uniformGuard)));
+        });
+    }
+
+    private static Candidate remote(OptimizationContext<PromptRules.ProtectedPrompt> context,
+                                    String masked, PromptCompilation.Compilation response) {
+        int budget = context.maxTokens();
+        String mode = response.rules().getFirst();
+        boolean pending = response.prompt() == null;
+        String prompt = pending ? masked : response.prompt();
+        var notes = new ArrayList<>(context.feedback());
+        var source = new Feedback(FeedbackType.COMPILER_SOURCE, "GEMINI");
+        notes.add(source);
+        notes.add(new Feedback(FeedbackType.COMPILER_MODE, mode));
+        notes.add(new Feedback(FeedbackType.COMPILER_INTENT, response.intent()));
+        response.rules().stream().skip(1).forEach(rule -> notes.add(new Feedback(FeedbackType.COMPILER_RULE, rule)));
+        if (pending) {
+            notes.add(new Feedback(FeedbackType.BROAD_REQUEST, "요청 보완 전까지 실행과 비용 절감 보류"));
+            response.questions().forEach(question -> notes.add(new Feedback(FeedbackType.CLARIFICATION_QUESTION, question)));
+        }
+        int cap = pending ? budget : Math.min(budget, mode.equals("MODE_2") ? 300 : Math.max(300, budget / 2));
+        var result = new PromptRules.Result(prompt, cap, pending ? new Quality(75, 75) : new Quality(85, 100), notes);
+        var deferred = new ArrayList<>(context.feedback());
+        deferred.add(source);
+        deferred.add(PromptCompiler.CLARIFY);
+        int baseline = TOKENS.estimate(masked);
+        return new Candidate(masked, budget, baseline, masked, baseline, result, TOKENS.estimate(prompt),
+            new TaskComplexityClassifier().classify(masked, baseline), deferred);
+    }
+
+    private static Candidate local(OptimizationContext<PromptRules.ProtectedPrompt> context,
+                                   long inputRate, long outputRate, boolean uniformGuard) {
+        int maxTokens = context.maxTokens();
+        var input = context.step();
+        int baseline = context.protectedInputTokens();
+        var complexity = new TaskComplexityClassifier().classify(input.protectedText(), baseline);
+        var deferred = new ArrayList<>(context.feedback());
+        deferred.add(PromptCompiler.CLARIFY);
+        var source = new Feedback(FeedbackType.COMPILER_SOURCE, "LOCAL_FALLBACK");
+        deferred.add(source);
+        var candidates = PromptCompiler.candidates(input, maxTokens).stream().map(compiled -> {
+            var notes = new ArrayList<>(context.feedback());
+            notes.add(source);
+            notes.addAll(compiled.feedback());
+            var result = new PromptRules.Result(compiled.prompt(), compiled.maxTokens(), compiled.quality(), notes);
+            return new Candidate(input.protectedText(), maxTokens, baseline, input.protectedText(), baseline,
+                result, TOKENS.estimate(result.prompt()), complexity, deferred);
+        }).toList();
+        // The gateway's reservation uses a uniform token rate independently of the model comparison.
+        var best = candidates.stream().filter(c -> !uniformGuard || c.estimate().savedTokens() >= 0)
+            .max(java.util.Comparator.comparingLong((Candidate c) -> c.savedCredits(inputRate, outputRate))
+                .thenComparingInt(c -> c.estimate().savedTokens())).orElse(candidates.getFirst());
+        return uniformGuard ? best.atUniformRate() : best;
+    }
+
     private static OptimizationContext<PromptRules.ProtectedPrompt> protectStep(String original, int maxTokens) {
-        try (var session = new PiiMaskingSession(ChatInput.text(original))) {
+        try (var session = new PiiMaskingSession(ChatInput.text(original), true)) {
             var masked = session.maskedInput().messages().getFirst().content();
             var feedback = session.hasSensitiveData()
-                ? List.of(new Feedback(FeedbackType.PII_MASKED_WARNING, "민감정보를 감지해 미리보기에 마스킹을 적용했습니다."))
+                ? List.of(new Feedback(FeedbackType.PII_MASKED_WARNING, session.maskingSummary()))
                 : List.<Feedback>of();
+            String envelope = masked.strip();
+            int start = envelope.lastIndexOf("<user_input>");
+            if ((start == 0 || start > 0 && envelope.substring(0, start).stripTrailing().endsWith("# Input Data"))
+                    && envelope.endsWith("</user_input>")) {
+                masked = envelope.substring(start + "<user_input>".length(), envelope.length() - "</user_input>".length()).strip();
+            }
             return new OptimizationContext<>(maxTokens, TOKENS.estimate(masked), feedback, RULES.protect(masked));
         }
     }
@@ -56,10 +131,6 @@ public final class PromptOptimization {
             classified.complexity(), fallbackFeedback);
     }
 
-    public static PromptRules.Result legacyPreview(String original, int maxTokens) {
-        return propose(original, maxTokens).atUniformRate().result();
-    }
-
     private record OptimizationContext<T>(int maxTokens, int protectedInputTokens, List<Feedback> feedback, T step) {
         <S> OptimizationContext<S> advance(S next) {
             return new OptimizationContext<>(maxTokens, protectedInputTokens, feedback, next);
@@ -76,12 +147,17 @@ public final class PromptOptimization {
         Estimate estimate() {
             int originalTotal = originalInputTokens + maxTokens;
             int optimizedTotal = optimizedInputTokens + result.maxTokens();
-            return new Estimate(originalInputTokens, optimizedInputTokens, Math.max(0, originalInputTokens - optimizedInputTokens),
-                originalTotal, optimizedTotal, Math.max(0, originalTotal - optimizedTotal));
+            return new Estimate(originalInputTokens, optimizedInputTokens, originalInputTokens - optimizedInputTokens,
+                originalTotal, optimizedTotal, originalTotal - optimizedTotal);
         }
 
         Candidate atUniformRate() {
             return costGuardStep(1, 1, true);
+        }
+
+        long savedCredits(long inputRate, long outputRate) {
+            return Math.addExact(Math.multiplyExact(originalInputTokens - optimizedInputTokens, inputRate),
+                Math.multiplyExact(maxTokens - result.maxTokens(), outputRate));
         }
 
         Candidate costGuardStep(long inputRate, long outputRate, boolean canTightenStructure) {

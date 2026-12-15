@@ -486,7 +486,7 @@ class GatewayContainersTest {
         var redis = new ReactiveStringRedisTemplate(redisFactory);
         var cache = new SemanticCache(sql);
         var history = new PgPromptHistory(sql);
-        var preflight = new PromptPreflight(history, new RedisPromptQuotes(redis));
+        var preflight = new PromptPreflight(history, new RedisPromptQuotes(redis), new ModelQuotePlanner(testPrices()));
         var key = new ResponseCache.Key(user, "chat-v1:32:primary-mock", LocalEmbeddings.HASH_MODEL,
             HASH, LocalEmbeddings.hashVector(prompt));
 
@@ -754,12 +754,16 @@ class GatewayContainersTest {
         StepVerifier.create(actions).expectNext(953_230L).expectComplete().verify(LIMIT);
     }
 
-    private static MeteredFlow meteredFlow() {
-        var prices = new ModelPricingRegistry(new ModelPricingProperties("test-catalog", java.util.List.of(
+    private static ModelPricingRegistry testPrices() {
+        return new ModelPricingRegistry(new ModelPricingProperties("test-catalog", java.util.List.of(
             new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 75),
             new ModelTariff("claude-3-7-sonnet", LlmProvider.ANTHROPIC, 3000, 15000, 300),
             new ModelTariff("claude-3-5-haiku", LlmProvider.ANTHROPIC, 800, 4000, 80),
             new ModelTariff("gemini-2.5-flash", LlmProvider.GEMINI, 300, 2500, 30))));
+    }
+
+    private static MeteredFlow meteredFlow() {
+        var prices = testPrices();
         var planner = new ModelQuotePlanner(prices);
         var quotes = new RedisPromptQuotes(new ReactiveStringRedisTemplate(redisFactory));
         var transport = new ProviderSseClient();

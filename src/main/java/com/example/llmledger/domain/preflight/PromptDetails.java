@@ -46,7 +46,8 @@ final class PromptDetails {
     private static final Pattern DEBUG_STEPS = rule("detail.debug-steps");
     private static final Pattern REPEATED_ERROR = rule("detail.repeated-error");
     static final Pattern DISCONNECTED_CLIENT = rule("detail.disconnected-client");
-    private static final Pattern NPE = rule("detail.npe");
+    private static final Pattern EXCEPTION = Pattern.compile("(?<![\\w$])(?:NPE|[A-Za-z_$][\\w$]*(?:Error|Exception))(?![\\w$])");
+    private static final Pattern TRIGGER = Pattern.compile("^(.{1,80}?(?:할 때|을 때|될 때|하면|되면|\\s시))\\s+");
     private static final Pattern REDIS_CLIENT = rule("detail.redis-client");
     private static final Pattern JAVA_FENCE = rule("detail.java-fence");
     private PromptDetails() {}
@@ -141,8 +142,8 @@ final class PromptDetails {
         String incidentPurpose = null;
         var conditions = new LinkedHashSet<String>();
         boolean costIssue = misreportedCost(text);
-        boolean codeDisconnect = !codeBlocks.isEmpty() && !architectureRequest && NPE.matcher(text).find()
-            && DISCONNECTED_CLIENT.matcher(text).find();
+        var errors = EXCEPTION.matcher(text).results().map(MatchResult::group).distinct().toList();
+        String error = !codeBlocks.isEmpty() && !architectureRequest && errors.size() == 1 ? errors.getFirst() : "";
         var statusError = STATUS_ERROR.matcher(text);
         String failure = statusError.find() ? statusError.group() : "";
         for (String sentence : sentences) {
@@ -219,12 +220,15 @@ final class PromptDetails {
                 represented.add(sentence);
                 continue;
             }
-            if (codeDisconnect && content.equals("NPE 발생")) {
+            if (!error.isEmpty() && content.equals(error + " 발생") && DISCONNECTED_CLIENT.matcher(text).find()) {
                 represented.add(sentence);
                 continue;
             }
-            if (codeDisconnect && DISCONNECTED_CLIENT.matcher(content).find()) {
-                conditions.add("핵심 상황: 클라이언트 연결 종료 시 NPE 발생");
+            var trigger = TRIGGER.matcher(content);
+            if (!error.isEmpty() && !rule("repeat.extra").matcher(content).find()
+                    && (DISCONNECTED_CLIENT.matcher(content).find() || content.contains(error) && trigger.find())) {
+                String condition = DISCONNECTED_CLIENT.matcher(content).find() ? text("repeat.disconnect") + " 시" : trigger.group(1);
+                conditions.add("핵심 상황: " + condition + " " + error + " 발생");
                 represented.add(sentence);
                 continue;
             }

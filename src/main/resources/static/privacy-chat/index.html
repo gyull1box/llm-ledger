@@ -24,7 +24,7 @@
     <div class="workspace">
       <form id="chat">
         <h2>Agent에 보낼 메시지</h2>
-        <p class="demo-account">WireMock 데모 계정이 설정되어 있습니다. 결제 없이 체험할 수 있습니다.</p>
+        <p class="demo-account">Gemini가 설정된 경우 요청 검토 시 마스킹된 메시지가 Google로 전송됩니다. 승인 후 실행은 WireMock 데모 계정을 사용합니다.</p>
         <input id="user" type="hidden" value="00000000-0000-4000-8000-000000000002">
         <input id="token" type="hidden" value="">
         <input id="model" type="hidden" value="gateway">
@@ -43,23 +43,31 @@
       </form>
 
       <section id="result" aria-labelledby="result-title">
-        <h2 id="result-title">최적화 프롬프트</h2>
+        <div class="result-header">
+          <h2 id="result-title">최적화 프롬프트</h2>
+          <span id="compiler-mode" hidden></span>
+        </div>
         <p id="status" role="status">요청을 검토하면 여기에 결과가 표시됩니다.</p>
+        <div id="review-summary" hidden>
+          <h3>1. 적용된 최적화 내역</h3>
+          <p class="comparison-note" id="compiler-source"></p>
+          <p class="comparison-note" id="review-security"></p>
+          <p class="comparison-note" id="review-basis"></p>
+        </div>
         <div id="guidance" hidden>
           <p id="guidance-detail"></p>
-          <h3>보완할 항목 선택</h3>
-          <p class="comparison-note">항목을 선택하면 메시지 끝에 추가됩니다. 대괄호 부분을 실제 조건으로 바꾼 뒤 다시 검토해 주세요.</p>
+          <div id="guide-help">
+            <h3>보완할 항목 선택</h3>
+            <p class="comparison-note">항목을 선택하면 메시지 끝에 추가됩니다. 대괄호 부분을 실제 조건으로 바꾼 뒤 다시 검토해 주세요.</p>
+          </div>
           <div id="guide-options"></div>
         </div>
         <div id="review" hidden>
-          <h3 id="preview-title">프롬프트 개선안</h3>
-          <p class="comparison-note" id="review-basis" hidden></p>
-          <pre id="preview" tabindex="0"></pre>
           <p id="approval-expiry" hidden>승인 만료 시각 <time id="approval-expiry-time"></time></p>
           <p id="estimated-hold" hidden></p>
           <div id="cost-comparison" hidden>
             <h3>검토 후 예상 비용</h3>
-            <p class="comparison-note">비교표는 입력·출력 토큰에 각 모델의 예시 단가를 적용합니다. 시연에서 실행 전에 예약하는 크레딧은 위의 ‘예상 최대 크레딧’입니다.</p>
+            <p class="comparison-note">절감량은 원본에서 검토 후 값을 뺀 결과입니다. 음수는 증가를 뜻합니다. 총 토큰은 입력과 출력 상한의 합계이며 모델별 예시 단가로 비용을 계산합니다.</p>
             <div class="comparison-table-wrap">
               <table aria-label="최적화 옵션의 예상 비용">
                 <thead><tr><th scope="col">실행 옵션</th><th scope="col">입력</th><th scope="col">출력 상한</th><th scope="col">합계</th></tr></thead>
@@ -67,6 +75,8 @@
               </table>
             </div>
           </div>
+          <h3 id="preview-title">2. 최적화된 프롬프트</h3>
+          <pre id="preview" tabindex="0"></pre>
           <ul id="suggestions" hidden></ul>
           <details id="privacy-items" hidden>
             <summary>민감정보 항목별 처리</summary>

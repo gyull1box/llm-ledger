@@ -39,7 +39,7 @@ class PromptOptimizerGeneralizationTest {
             다음 섹션(한 줄 요약, 해결 과제, Mermaid 2-Phase 다이어그램, 실제 API 입출력 예시,
             아키텍처 트레이드오프 표, 개발 중 해결한 4가지 트러블슈팅 사례, 로컬 실행 및 테스트 가이드)을 순서대로 작성한다.
             """;
-        var result = PromptOptimization.legacyPreview(request, 800);
+        var result = PromptOptimization.propose(request, 800).atUniformRate().result();
         String prompt = result.prompt();
         assertTrue(prompt.contains("### 1단계. 로컬 실측과 팩트체크"), prompt);
         assertTrue(prompt.contains("./gradlew test"), prompt);
@@ -54,7 +54,7 @@ class PromptOptimizerGeneralizationTest {
     @Test
     void alsoStructuresAShorterReadmeAuditWithoutAnExplicitOutline() {
         String request = "릴리스 전 README.md 검증 및 갱신. 로컬 API 테스트 결과와 Mermaid 아키텍처 흐름 반영.";
-        var result = PromptOptimization.legacyPreview(request, 800);
+        var result = PromptOptimization.propose(request, 800).atUniformRate().result();
         assertTrue(result.prompt().contains("### 1단계. 로컬 실측과 팩트체크"), result.prompt());
         assertTrue(result.prompt().contains("### 3단계. 최종 보고"), result.prompt());
     }
@@ -95,7 +95,7 @@ class PromptOptimizerGeneralizationTest {
             }
             ```""";
         String original = "안녕하세요! 아래 코드에서 NPE가 나는데 원인 좀 알려주세요.\n" + block + "\n감사합니다.";
-        for (var result : List.of(optimizer.analyze(original, 800), PromptOptimization.legacyPreview(original, 800))) {
+        for (var result : List.of(optimizer.analyze(original, 800), PromptOptimization.propose(original, 800).atUniformRate().result())) {
             String optimized = result.prompt();
             assertFalse(optimized.equals(original), optimized);
             assertFalse(optimized.contains("안녕하세요!"), optimized);
@@ -234,7 +234,7 @@ class PromptOptimizerGeneralizationTest {
         var planner = new ModelQuotePlanner(new ModelPricingRegistry(new ModelPricingProperties("test-v1", List.of(
             new ModelTariff("claude-3-7-sonnet", LlmProvider.ANTHROPIC, 3000, 15000, 300),
             new ModelTariff("claude-3-5-haiku", LlmProvider.ANTHROPIC, 800, 4000, 80)))));
-        var comparison = planner.review("claude-3-7-sonnet", prompt, 800).comparison();
+        var comparison = planner.price("claude-3-7-sonnet", PromptOptimization.propose(prompt, 800)).comparison();
         var baseline = comparison.baselineOriginal();
         var lowerModel = comparison.options().getFirst();
         var sameModel = comparison.options().getLast();
@@ -280,12 +280,13 @@ class PromptOptimizerGeneralizationTest {
             new ModelTariff("gpt-4o-mini", LlmProvider.OPENAI, 150, 600, 0)))));
         try (var session = new PiiMaskingSession(ChatInput.text(prompt))) {
             String original = session.maskedInput().messages().getFirst().content();
-            var review = planner.review("gpt-4o", original, 800);
-            assertEquals(original, review.result().prompt());
-            assertEquals(800, review.result().maxTokens());
-            assertFalse(review.result().prompt().contains("###"));
-            assertFalse(review.result().prompt().contains("- 형식:"));
-            assertTrue(review.result().feedback().stream().anyMatch(item -> item.type() == FeedbackType.ALREADY_OPTIMIZED));
+            var review = planner.price("gpt-4o", PromptOptimization.propose(original, 800));
+            var result = review.candidate().result();
+            assertEquals(original, result.prompt());
+            assertEquals(800, result.maxTokens());
+            assertFalse(result.prompt().contains("###"));
+            assertFalse(result.prompt().contains("- 형식:"));
+            assertTrue(result.feedback().stream().anyMatch(item -> item.type() == FeedbackType.ALREADY_OPTIMIZED));
             var comparison = review.comparison();
             for (var option : comparison.options()) {
                 assertTrue(option.estimate().totalEstimatedCredits() <= comparison.baselineOriginal().totalEstimatedCredits());

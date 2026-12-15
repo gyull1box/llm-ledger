@@ -125,7 +125,7 @@ class SelectedCompletionTest {
     @Test
     void acceptsQuoteOptionOverHttpAndRejectsAnotherUsersQuote() {
         var client = WebTestClient.bindToController(new PromptAnalysisController(preflight),
-            new StreamingController(null, execution(false))).build();
+            new StreamingController(null, execution(false), null, planner)).build();
         String prompt = "안녕하세요! 회의 내용을 요약해줘.";
         var quote = client.post().uri("/v1/chat/analyze").header("X-User-Id", user.toString())
             .contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("model", SONNET, "prompt", prompt, "max_tokens", 800))

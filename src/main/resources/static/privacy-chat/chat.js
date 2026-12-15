@@ -50,7 +50,8 @@ function showGuidance(reason, feedback) {
   byId("result-title").textContent = "요청 보완 안내";
   status.textContent = reason.message;
   const detail = byId("guidance-detail");
-  detail.textContent = feedback.find(item => item.type === "MISSING_CONSTRAINTS")?.message ?? "";
+  const questions = feedback.filter(item => item.type === "CLARIFICATION_QUESTION").map(item => item.message);
+  detail.textContent = questions.length ? questions.join("\n") : feedback.find(item => item.type === "MISSING_CONSTRAINTS")?.message ?? "";
   detail.hidden = !detail.textContent;
   const field = byId("prompt");
   for (const { message } of feedback.filter(item => item.type === "GUIDE_EXAMPLE")) {
@@ -78,6 +79,7 @@ function showGuidance(reason, feedback) {
     });
     guideOptions.append(button);
   }
+  byId("guide-help").hidden = !guideOptions.childElementCount;
   guidance.hidden = false;
 }
 
@@ -156,7 +158,9 @@ function clearReview() {
   pending = null;
   review.hidden = true;
   preview.textContent = "";
-  byId("review-basis").hidden = true;
+  byId("review-summary").hidden = true;
+  byId("compiler-mode").hidden = true;
+  byId("review-security").textContent = "";
   byId("review-basis").textContent = "";
   byId("estimated-hold").hidden = true;
   renderCostComparison(null);
@@ -178,16 +182,26 @@ function showApprovalExpiry(value) {
   approvalExpiryTime.textContent = expiryFormatter.format(expiry);
 }
 
-function refreshPreview() {
-  preview.textContent = pending.maskedText.replace(/<[A-Z_]+_\d+>/g, (placeholder) => {
+// User-facing aliases keep distinct values separate without changing the gateway's SSE markers.
+function displayToken(token) {
+  return pending?.displayTags?.[token] ?? token;
+}
+
+function chosenText(display) {
+  return pending.maskedText.replace(/<[A-Z_]+_\d+>|\[(?:PII|REDACTED)_[A-Z0-9_]+\]/g, (placeholder) => {
     const choice = choices.get(placeholder);
+    const label = display ? displayToken(placeholder) : placeholder;
     if (choice?.mode.value === "omit") return "[제외]";
-    if (choice?.mode.value === "replace") return choice.replacement.value.trim() || placeholder;
+    if (choice?.mode.value === "replace") return choice.replacement.value.trim() || label;
     if (choice?.mode.value.startsWith("result:")) {
       return choice.internalResults[Number(choice.mode.value.slice("result:".length))] ?? placeholder;
     }
-    return placeholder;
+    return label;
   });
+}
+
+function refreshPreview() {
+  preview.textContent = chosenText(true);
 }
 
 function showChoices(items) {
@@ -199,7 +213,7 @@ function showChoices(items) {
     const group = document.createElement("div");
     group.className = "privacy-choice";
     const mode = document.createElement("select");
-    mode.setAttribute("aria-label", placeholder + " 처리 방식");
+    mode.setAttribute("aria-label", displayToken(placeholder) + " 처리 방식");
     mode.append(new Option("가명 유지", "keep"), new Option("제외", "omit"), new Option("대체 정보 입력", "replace"));
     if (internalResults.length > 0) {
       const group = document.createElement("optgroup");
@@ -208,7 +222,7 @@ function showChoices(items) {
       mode.append(group);
     }
     const replacement = document.createElement("input");
-    replacement.setAttribute("aria-label", placeholder + " 대체 정보");
+    replacement.setAttribute("aria-label", displayToken(placeholder) + " 대체 정보");
     replacement.placeholder = replacementHint;
     replacement.maxLength = byId("prompt").maxLength;
     replacement.autocomplete = "off";
@@ -221,10 +235,11 @@ function showChoices(items) {
     });
     replacement.addEventListener("input", refreshPreview);
     const token = document.createElement("code");
-    token.textContent = placeholder;
+    token.textContent = displayToken(placeholder);
     group.append(token, mode, replacement);
     privacyChoices.append(group);
-    choices.set(placeholder, { mode, replacement, internalResults });
+    const tokenInPlan = pending.maskedText.includes(placeholder) ? placeholder : displayToken(placeholder);
+    choices.set(tokenInPlan, { mode, replacement, internalResults });
   }
   refreshPreview();
 }
@@ -292,7 +307,10 @@ function renderCostComparison(comparison) {
         const delta = previous - current;
         const outcome = delta > 0 ? credits(delta) + " 절감 (" + (delta * 100 / previous).toFixed(1) + "%)"
           : delta < 0 ? credits(-delta) + " 증가" : "비용 변화 없음";
-        savings.textContent = credits(previous) + " → " + credits(current) + " · " + outcome;
+        const tokenDelta = (baseline.inputTokens + baseline.outputTokens) - (estimate.inputTokens + estimate.outputTokens);
+        const tokenOutcome = tokenDelta === 0 ? "총 토큰 변화 없음"
+          : "총 " + creditFormatter.format(Math.abs(tokenDelta)) + (tokenDelta > 0 ? " 토큰 감소" : " 토큰 증가");
+        savings.textContent = credits(previous) + " → " + credits(current) + " · " + outcome + " · " + tokenOutcome;
         cell.append(savings, document.createElement("br"));
       }
       cell.append(savingBreakdown);
@@ -300,12 +318,30 @@ function renderCostComparison(comparison) {
   }
 }
 
+function showReviewSummary(feedback, deferred) {
+  const source = feedback.find(item => item.type === "COMPILER_SOURCE")?.message;
+  byId("compiler-source").textContent = source === "GEMINI"
+    ? "Gemini API로 검토" : "Gemini를 사용할 수 없어 로컬 규칙으로 검토";
+  const mode = feedback.find(item => item.type === "COMPILER_MODE")?.message;
+  const label = { MODE_1: "정보 보완", MODE_2: "조건 보강", MODE_3: "의미 압축" }[mode];
+  const badge = byId("compiler-mode");
+  badge.hidden = !label;
+  badge.textContent = label ? mode + " · " + label : "";
+  const security = feedback.find(item => item.type === "PII_MASKED_WARNING");
+  byId("review-security").textContent = "[보안] " + (security?.message ?? "해당 없음");
+  const changes = new Set(["BOILERPLATE_REMOVED", "REDUNDANCY_DETECTED", "CONTEXT_REORDERED", "MISSING_CONSTRAINTS", "STYLE_CONSTRAINT", "COMPILER_RULE"]);
+  const summary = deferred ? "정보 보완 전까지 실행 및 비용 절감 보류"
+    : feedback.filter(item => changes.has(item.type)).map(item => item.message).join(" ");
+  byId("review-basis").textContent = "[변환] " + (summary || "요청 문구 유지");
+  byId("review-summary").hidden = false;
+}
+
 async function execute(request, approvalId, reviewOnly = false) {
   busy = true;
   updateControls();
   status.textContent = approvalId ? "가명으로 처리하고 있습니다." : "요청을 확인하고 있습니다.";
   let nextFocus;
-  const reviewedPrompt = pending?.maskedText;
+  const reviewedPrompt = pending ? chosenText(true) : null;
   try {
     const headers = new Headers({
       "Content-Type": "application/json",
@@ -330,24 +366,20 @@ async function execute(request, approvalId, reviewOnly = false) {
       const reason = data.feedback?.find(item => item.type === "BROAD_REQUEST" || item.type === "COST_GUARD");
       if (reason) {
         showGuidance(reason, data.feedback);
+        showReviewSummary(data.feedback, true);
         nextFocus = guideOptions.querySelector("button:enabled");
         return;
       }
       const details = data.review;
       const maskedText = (data.maskedInput ?? details.maskedInput).messages.map((message) => message.content).join("\n\n");
       const quote = data.estimatedHoldCredits ?? pending?.quote;
-      pending = { request, approvalId: details?.approvalId, maskedText, quote };
+      pending = { request, approvalId: details?.approvalId, maskedText, quote, displayTags: data.displayTags };
       status.textContent = data.message ?? (details
         ? "마스킹 결과와 예상 최대 크레딧을 확인하세요."
         : "민감정보 감지 항목이 없습니다. 예상 최대 크레딧을 확인하세요.");
       const retained = data.feedback?.find((item) => item.type === "ALREADY_OPTIMIZED");
-      const changes = new Set(["BOILERPLATE_REMOVED", "REDUNDANCY_DETECTED", "CONTEXT_REORDERED", "MISSING_CONSTRAINTS"]);
-      const basis = byId("review-basis");
-      basis.textContent = (data.feedback ?? []).filter(item => changes.has(item.type)).map(item => item.message).join(" ");
-      basis.hidden = !basis.textContent;
-      byId("preview-title").textContent = retained
-        ? (details ? "민감정보를 가린 요청" : "검토한 요청")
-        : (details ? "민감정보를 가린 개선안" : "프롬프트 개선안");
+      showReviewSummary(data.feedback ?? [], false);
+      byId("preview-title").textContent = retained ? "2. 검토한 프롬프트" : "2. 최적화된 프롬프트";
       if (retained) status.textContent += " " + retained.message;
       const estimate = byId("estimated-hold");
       estimate.hidden = quote == null;
@@ -378,7 +410,7 @@ async function execute(request, approvalId, reviewOnly = false) {
         402: "실행 전에 확보할 크레딧이 부족합니다. 테스트 계정 또는 잔액을 확인하세요.",
         403: "이 사용자 ID로 요청할 권한이 없습니다.",
         404: "사용자 크레딧 계정을 찾을 수 없습니다.",
-        409: "이 요청은 이미 처리 중이거나 처리되었습니다.",
+        409: "검토가 만료되었거나 이미 처리된 요청입니다. 다시 검토해 주세요.",
       };
       status.textContent = messages[response.status] ?? `요청에 실패했습니다. HTTP ${response.status}`;
       return;
@@ -469,7 +501,7 @@ byId("edit-masked").addEventListener("click", () => {
       return;
     }
   }
-  returnToDraft("선택한 내용을 편집창에 넣었습니다. 메시지를 확인한 뒤 다시 보내세요.", preview.textContent);
+  returnToDraft("선택한 내용을 편집창에 넣었습니다. 메시지를 확인한 뒤 다시 보내세요.", chosenText(false));
 });
 byId("edit").addEventListener("click", () => returnToDraft("메시지를 수정한 뒤 다시 보내세요."));
 byId("prompt").addEventListener("input", () => returnToDraft("메시지가 변경되어 이전 검토를 취소했습니다. 다시 검토해 주세요."));

@@ -15,21 +15,20 @@ public final class CostComparisonCalculator {
 
     public CostComparison calculate(ModelTariff original, ModelTariff lighter, int originalInputTokens,
                                     int originalMaxTokens, int optimizedInputTokens, int optimizedMaxTokens) {
-        return assess(original, lighter, originalInputTokens, originalMaxTokens, optimizedInputTokens, optimizedMaxTokens, null)
-            .comparison();
+        return calculate(original, lighter, originalInputTokens, originalMaxTokens, optimizedInputTokens, optimizedMaxTokens, null);
     }
 
-    Assessment assess(ModelTariff original, ModelTariff lighter, int originalInputTokens, int originalMaxTokens,
-                      int optimizedInputTokens, int optimizedMaxTokens, String originalReason) {
+    CostComparison calculate(ModelTariff original, ModelTariff lighter, int originalInputTokens, int originalMaxTokens,
+                             int optimizedInputTokens, int optimizedMaxTokens, String originalReason) {
         var baseline = estimate(original, originalInputTokens, originalMaxTokens);
         if (optimizedInputTokens < 0 || optimizedMaxTokens < 0) {
             throw new IllegalArgumentException("Invalid token counts");
         }
         if (originalReason != null || !fits(original, optimizedInputTokens, optimizedMaxTokens, baseline.totalEstimatedCredits())) {
             String reason = originalReason == null ? PromptOptimization.ALREADY_OPTIMIZED : originalReason;
-            return new Assessment(new CostComparison(baseline, List.of(
+            return new CostComparison(baseline, List.of(
                 new OptionCostComparison(Id.OPT_1_MODEL_AND_PROMPT, false, baseline, 0, "0.0%", reason),
-                new OptionCostComparison(Id.OPT_2_PROMPT_ONLY, true, baseline, 0, "0.0%", reason))), true);
+                new OptionCostComparison(Id.OPT_2_PROMPT_ONLY, true, baseline, 0, "0.0%", reason)));
         }
         var promptOnly = estimate(original, optimizedInputTokens, optimizedMaxTokens);
         var modelAndPrompt = lighter == null || !fits(lighter, optimizedInputTokens, optimizedMaxTokens, promptOnly.totalEstimatedCredits())
@@ -37,8 +36,8 @@ public final class CostComparisonCalculator {
                 ? "이 요청에는 경량 모델 전환을 적용할 수 없습니다." : "경량 모델의 예상 비용이 프롬프트 최적화 비용보다 높습니다.")
             : option(Id.OPT_1_MODEL_AND_PROMPT, baseline, estimate(lighter, optimizedInputTokens, optimizedMaxTokens),
                 promptOnly.totalEstimatedCredits());
-        return new Assessment(new CostComparison(baseline, List.of(modelAndPrompt,
-            option(Id.OPT_2_PROMPT_ONLY, baseline, promptOnly, promptOnly.totalEstimatedCredits()))), false);
+        return new CostComparison(baseline, List.of(modelAndPrompt,
+            option(Id.OPT_2_PROMPT_ONLY, baseline, promptOnly, promptOnly.totalEstimatedCredits())));
     }
 
     // Compare before multiplying so a candidate above the valid baseline cannot overflow.
@@ -46,8 +45,6 @@ public final class CostComparisonCalculator {
         return inputTokens <= budget / tariff.inputUnitPrice()
             && outputTokens <= (budget - inputTokens * tariff.inputUnitPrice()) / tariff.outputUnitPrice();
     }
-
-    record Assessment(CostComparison comparison, boolean originalRequired) {}
 
     private static CostEstimateDetail estimate(ModelTariff tariff, int inputTokens, int outputTokens) {
         long total = tariff.estimateHold(inputTokens, outputTokens);
@@ -62,16 +59,16 @@ public final class CostComparisonCalculator {
                                                 long promptOnlyCredits) {
         long saved = Math.max(0, baseline.totalEstimatedCredits() - option.totalEstimatedCredits());
         String rate = percent(saved, baseline.totalEstimatedCredits());
-        int inputDelta = option.inputTokens() - baseline.inputTokens();
-        int outputDelta = option.outputTokens() - baseline.outputTokens();
-        String output = outputDelta < 0
-            ? "출력 제한으로 상한 " + percent(-outputDelta, baseline.outputTokens()) + " 축소"
+        int inputDelta = baseline.inputTokens() - option.inputTokens();
+        int outputDelta = baseline.outputTokens() - option.outputTokens();
+        String output = outputDelta > 0
+            ? "출력 제한으로 상한 " + percent(outputDelta, baseline.outputTokens()) + " 축소"
             : "출력 상한 유지";
         String model = id == Id.OPT_1_MODEL_AND_PROMPT
-            ? String.format(Locale.ROOT, "모델 변경 %s → %s (동일 토큰 기준 비용 %+,d 크레딧)",
-                baseline.model(), option.model(), option.totalEstimatedCredits() - promptOnlyCredits)
+            ? String.format(Locale.ROOT, "모델 변경 %s → %s (동일 토큰 기준 절감 %+,d 크레딧)",
+                baseline.model(), option.model(), promptOnlyCredits - option.totalEstimatedCredits())
             : "모델 유지 (" + option.model() + ")";
-        String breakdown = String.format(Locale.ROOT, "%s (입력 %+,d, 출력 %+,d 토큰) · %s",
+        String breakdown = String.format(Locale.ROOT, "%s (원본 − 검토 후: 입력 %+,d, 출력 %+,d 토큰) · %s",
             output, inputDelta, outputDelta, model);
         return new OptionCostComparison(id, true, option, saved, rate, breakdown);
     }

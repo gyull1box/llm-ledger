@@ -40,7 +40,7 @@ final class NounPhraseNormalizer {
         "(?<=\\p{IsHangul})(?:하|되)(?:고\\s*있(?:어요|습니다|는데|네요)|는데|네요|죠|였어요|었습니다)$"
             + "|(?<=\\p{IsHangul})(?:합니다|했습니다|됐습니다|됐어요|해요|돼요|이에요|예요|이네요|입니다|됩니다|하였습니다|되었습니다)$");
     private static final Pattern UNRESOLVED = Pattern.compile(
-        "(?:주세요|주실래요|줘요?|할까요|을까요|나요|는데요?|거든요|네요|잖아요|"
+        "(?:주세요|주실래요|줘요?|할까요|을까요|나요|는데요?|거든요|네요|잖아요|났어|주고|말고|한\\s*번에\\s*다|"
             + "습니다|합니다|됩니다|입니다|드립니다|이에요|예요|어요|아요|해요|돼요|하시죠|해줄래|한다|된다)"
             + "(?=[.!?。！？]*$)|(?:해\\s*주세요|줄\\s*수\\s*있을까|해\\s*줘요?)(?=\\s|[.!?。！？])");
     private static final Pattern PAST = Pattern.compile("([가-힣])(?:습니다|어요)$");
@@ -48,7 +48,8 @@ final class NounPhraseNormalizer {
     private NounPhraseNormalizer() {}
 
     static boolean unresolved(String bullet) {
-        return !bullet.startsWith("진단 로그: ") && UNRESOLVED.matcher(bullet).find();
+        return !bullet.startsWith("진단 로그: ") && !bullet.startsWith("원문: ")
+            && (UNRESOLVED.matcher(bullet).find() || bullet.matches(".*지\\s*마(?:세요)?[.!?]*$"));
     }
 
     static String normalize(String clause) {
@@ -130,6 +131,8 @@ final class NounPhraseNormalizer {
             return (object(nominal.substring(0, forbidden.start())) + " " + action + " 금지").strip();
         }
         nominal = NOMINAL_ENDING.matcher(nominal).replaceFirst("$1")
+            .replaceFirst("(\\S+?)[이가]\\s*(?:났어|났네|나더라|생겼어|발생했어)[.!?]*$", "$1")
+            .replaceFirst("(\\S+)했는데$", "$1 접수")
             .replaceAll("[을를]\\s+([가-힣]{2,8})하기\\s*전에?\\s+", " $1 전 ")
             .replaceFirst("[을를]\\s+([가-힣]{2,8}해야\\s*\\S+)$", " $1")
             .replaceFirst("([가-힣]{2,8})할\\s*수\\s*없(?:어요|습니다)$", "$1 불가")

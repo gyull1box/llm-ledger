@@ -49,7 +49,7 @@ public final class CompletionExecution {
                 var tariff = pricing.find(command.model());
                 return Mono.just(tariff.map(rate -> {
                     RoutingOption.Plan plan;
-                    try (var session = new PiiMaskingSession(command.input())) {
+                    try (var session = new PiiMaskingSession(command.input(), true)) {
                         plan = planner.plan(rate, null, metered.inputTokens(session.maskedInput()),
                             command.input().messages().size(), command.maxTokens());
                     }
@@ -79,7 +79,7 @@ public final class CompletionExecution {
         }
         boolean optimized = id != Id.OPT_3_ORIGINAL;
         var decision = optimized
-            ? new OptimizationDecision.Accepted(quote.estimate().originalEstimatedTokens(), quote.estimate().savedTokens())
+            ? new OptimizationDecision.Accepted(quote.estimate().originalEstimatedTokens(), Math.max(0, quote.estimate().savedTokens()))
             : new OptimizationDecision.Rejected(quote.estimate().originalEstimatedTokens());
         if (quote.recommendations().isEmpty()) {
             if (id == Id.OPT_1_MODEL_AND_PROMPT) {
@@ -113,7 +113,7 @@ public final class CompletionExecution {
         if (!optimized || quote.originalPromptFingerprint() == null) {
             return run;
         }
-        var restored = Flux.using(() -> new PiiMaskingSession(command.input()),
+        var restored = Flux.using(() -> new PiiMaskingSession(command.input(), true),
             session -> session.restore(run.output()), PiiMaskingSession::close);
         return new Run(run.model(), restored);
     }

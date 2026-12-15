@@ -12,11 +12,6 @@ public record PromptQuote(UUID quoteId, String originalPrompt, String structured
                           String maskedPromptPreview,
                           @JsonInclude(JsonInclude.Include.NON_NULL) String originalPromptFingerprint,
                           @JsonInclude(JsonInclude.Include.NON_NULL) CostComparison costComparison) {
-    public PromptQuote(UUID quoteId, String originalPrompt, String structuredOptimizedPrompt, int originalMaxTokens,
-                       int optimizedMaxTokens, Quality quality, Estimate estimate, List<Feedback> feedback) {
-        this(quoteId, originalPrompt, structuredOptimizedPrompt, originalMaxTokens, optimizedMaxTokens,
-            quality, estimate, feedback, null, null, null, null, List.of(), null, null, null);
-    }
     public PromptQuote {
         feedback = List.copyOf(feedback);
         recommendations = recommendations == null ? List.of() : List.copyOf(recommendations);

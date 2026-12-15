@@ -45,3 +45,37 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
 }
+
+// Reference facts for optional local examples. Never inspect the filesystem during a review.
+def controller = layout.projectDirectory.file('src/main/java/com/example/llmledger/adapter/in/web/PromptAnalysisController.java')
+def redisMetadata = configurations.compileClasspath.filter { it.name.startsWith('spring-boot-data-redis-') }
+def references = layout.buildDirectory.file('generated/preflight/reference.properties')
+def referenceTask = tasks.register('preflightReferences') {
+    inputs.file(controller)
+    inputs.files(redisMetadata)
+    inputs.file(layout.projectDirectory.file('gradlew'))
+    outputs.file(references)
+    def wrapper = layout.projectDirectory.file('gradlew').asFile.name
+    def testTask = tasks.named('test').name
+    doLast {
+        def facts = ["test=./$wrapper $testTask"]
+        def mapping = controller.asFile.getText('UTF-8') =~ /@PostMapping\(\s*(?:path\s*=\s*)?"([^"]+)"/
+        if (mapping.find()) facts << "endpoint=POST " + mapping.group(1)
+        redisMetadata.each { jar ->
+            new java.util.zip.ZipFile(jar).withCloseable { zip ->
+                def entry = zip.getEntry('META-INF/spring-configuration-metadata.json')
+                if (entry != null) {
+                    def metadata = new groovy.json.JsonSlurper().parse(zip.getInputStream(entry))
+                    metadata.properties.findAll {
+                        it.name.startsWith('spring.data.redis.lettuce.pool.') && it.defaultValue instanceof Number
+                    }.each { facts << it.name + '=' + it.defaultValue }
+                }
+            }
+        }
+        references.get().asFile.setText(facts.sort().join('\n') + '\n', 'UTF-8')
+    }
+}
+
+tasks.named('processResources') {
+    from(referenceTask) { into 'preflight' }
+}

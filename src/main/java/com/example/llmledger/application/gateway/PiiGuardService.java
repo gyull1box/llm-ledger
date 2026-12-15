@@ -28,7 +28,7 @@ public final class PiiGuardService {
     }
 
     static Review review(UUID userId, UUID requestId, String action, ChatInput input, String suppliedApproval, Instant now) {
-        try (var session = new PiiMaskingSession(input)) {
+        try (var session = new PiiMaskingSession(input, true)) {
             if (!session.hasSensitiveData()) {
                 return null;
             }
@@ -97,7 +97,7 @@ public final class PiiGuardService {
     }
 
     private static ReviewItem reviewItem(String placeholder) {
-        String type = placeholder.substring(1, placeholder.lastIndexOf('_'));
+        String type = placeholder.startsWith("[") ? "UNKNOWN" : placeholder.substring(1, placeholder.lastIndexOf('_'));
         String hint = switch (type) {
             case "NAME" -> "예: 기존 고객";
             case "PHONE", "EMAIL" -> "예: 회신 완료";
@@ -138,7 +138,7 @@ public final class PiiGuardService {
 
     static Flux<String> protect(ChatInput input, boolean cacheAllowed,
                                 BiFunction<ChatInput, Boolean, Flux<String>> execute) {
-        return Flux.using(() -> new PiiMaskingSession(input), session ->
+        return Flux.using(() -> new PiiMaskingSession(input, true), session ->
             session.restore(execute.apply(session.maskedInput(), cacheAllowed && !session.hasSensitiveData()
                 && input.messages().stream().noneMatch(turn -> PiiDetector.PLACEHOLDER.matcher(turn.content()).find()))),
             PiiMaskingSession::close);
