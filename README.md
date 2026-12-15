@@ -10,7 +10,7 @@
 
 ## 2. 해결 과제
 
-- **요청의 의도와 원문 보존.** 규칙으로 인사말을 걷어내고 목적과 제약을 정리한다. 펜스로 감싼 코드는 원문을 유지한다. 마스킹된 값은 요청 단위로 관리한다.
+- **요청의 의도와 원문 보존.** Java가 민감정보를 가린 뒤 작업 목적과 제약을 정리한다. 웹 검토에서는 Gemini가 실행용 프롬프트 또는 보완 질문을 생성한다. 키가 없거나 호출 및 응답 검증에 실패하면 로컬 규칙을 사용한다.
 - **승인 전에 비용 확인.** 입력이 길어져도 출력 상한과 모델 단가에 따라 예상 크레딧은 줄 수 있다. 검토 화면은 입력·출력 토큰, 모델별 비교 견적, 실행 전 예약액을 구분한다.
 - **연결 중단과 저장 실패에 대비한 정산.** 실행 전 잔액을 예약하고, 종료 후 청구와 반환을 기록한다. 요청 ID로 진행 중인 정산과 확정 원장을 조회할 수 있다.
 
@@ -18,7 +18,7 @@
 
 > Spring WebFlux SSE 스트리밍 클라이언트 연결 종료 시 중복 환불(이중 적립) 버그 원인 분석 및 해결 방안 도출
 
-여기까지는 모델 호출과 크레딧 차감 없이 진행한다. 승인하면 검토한 메시지로 실행하고, 실행 결과와 정산 내역을 확인할 수 있다. [API 예시](#4-로컬에서-확인한-api-입출력)에서 실제 입력과 응답을 볼 수 있다.
+검토 시 게이트웨이의 실행 크레딧은 차감하지 않는다. Gemini API 사용량은 Google 프로젝트에 별도로 집계된다. 승인하면 검토한 메시지로 실행하고, 실행 결과와 정산 내역을 확인할 수 있다. [API 예시](#4-로컬에서-확인한-api-입출력)에서 실제 입력과 응답을 볼 수 있다.
 
 ## 3. 검토와 실행의 2-Phase 흐름
 
@@ -29,12 +29,18 @@ sequenceDiagram
     participant Redis
     participant PG as PostgreSQL·pgvector
     participant Model as WireMock 또는 공급자
+    participant Compiler as Gemini API
 
     rect rgb(239, 247, 255)
         Note over User,GW: Phase 1 · 검토
         alt 시연 화면
             User->>GW: POST /v1/chat/completions + X-Review-Only
-            GW->>GW: 로컬 마스킹, 최적화, 견적 계산
+            GW->>GW: Java 민감정보 마스킹
+            opt GEMINI_API_KEY 설정
+                GW->>Compiler: 시스템 지침과 마스킹된 입력
+                Compiler-->>GW: JSON 응답 또는 호출 실패
+            end
+            GW->>GW: 응답 검증, 필요 시 로컬 처리, 견적 계산
             GW-->>User: 미리보기, 비교 견적, 예약 예상액
         else 견적 API
             User->>GW: POST /v1/chat/analyze
@@ -137,7 +143,7 @@ sequenceDiagram
 
 | 영역 | 선택 | 얻는 점과 제약 |
 | --- | --- | --- |
-| 검토 | Java 규칙, 로컬 토크나이저, 사용자별 pgvector 이력 | 생성 요청 전에 견적과 미리보기를 제공한다. 의도 분류는 규칙의 신호에 의존한다. |
+| 검토 | Java 마스킹과 비용 계산, Gemini 컴파일, 로컬 규칙 폴백 | Gemini 사용 시 마스킹된 요청이 Google에 전송된다. 키 없이도 로컬 규칙으로 검토할 수 있다. |
 | 비용 | `ModelTariff`, `CostComparison`, `RoutingOption` | 입력·출력·캐시 단가를 분리한다. 견적은 토큰 추정치를 쓰고, 홀딩은 프레이밍 여유와 허용된 폴백도 고려한다. 모델 단가는 현재 [설정 파일](src/main/resources/application.yml)의 카탈로그에서 읽는다. |
 | 예약과 정산 | Redis Lua, TTL 홀딩, 비동기 아웃박스 | 동시 잔액 변경을 원자화한다. 원장 기록을 기다리는 동안 조회에는 `HELD` 또는 `PENDING_LEDGER`가 나타날 수 있다. |
 | 실행 | Spring WebFlux·Netty, Resilience4j, SSE | 첫 출력 전에 발생한 가용성 장애에서는 구성된 폴백을 시도한다. 첫 출력 뒤 연결이 끊기면 전달한 부분을 정산한다. |
@@ -158,7 +164,7 @@ sequenceDiagram
 
 ### 기본 실행
 
-JDK 25와 Docker Compose를 준비한다. 기본 구성은 WireMock과 테스트 크레딧을 사용한다.
+JDK 25와 Docker Compose를 준비한다. 외부 호출 없이 테스트하려면 `GEMINI_API_KEY`가 없는 환경에서 아래 명령을 실행한다. 기본 실행 모델은 WireMock이다.
 
 ```powershell
 docker compose up -d --wait postgres redis wiremock
@@ -190,24 +196,37 @@ Windows에서 `.\gradlew.bat test`, macOS와 Linux에서 `./gradlew test`를 실
 | `GatewayContainersTest` | 동시 선홀딩, SSE 중단 환불, 유령 홀딩·체크포인트 회수, ACK 경계, 소유자별 원장 조회와 사용량, 대사 보호, 폴백, 캐시 적중, PII 청크 복원, 아웃박스·DLQ 장애 복구와 중복 차감 방지. |
 | `StreamingSettlementTest` | 전달한 출력만 정산, 예약 응답 전 취소, 완료·실패 정산, ACK 스냅샷과 취소 경합. |
 | `PromptAnalysisControllerTest` | 사용자별 유사 이력과 견적 저장, 공지문 대표번호 마스킹과 조건 분리, 모델별 비교 비용, 단일 문장의 비용 상한과 고복잡도 요청의 모델 유지. |
+| `ContextualReviewTest` | 로컬 검토에서 요청과 입력 자료 분리, 민감정보 보호, 조건 누락 시 보완 안내와 비용에 따른 후보 선택. |
 | `PromptOptimizerGeneralizationTest` | NPE 코드 원문, 조건·의도 보존, 비용 역전 차단, 명확한 단문 패스스루, README 실측 규칙과 기본 WebFlux 예시의 구조화. |
 | `ComprehensivePreflightVerificationTest` | 정산 조회, 배포 체크리스트, 환불 안내 초안, NPE 분석, 락 비교, 고복잡도 설계, 기존 헤더 보존의 7가지 시나리오와 비용 폴백. |
 | `PromptOptimizerTest` | 경로 추천의 장소·시간 조건과 명시한 출력 형식의 보존. |
 | `SelectedCompletionTest` | 승인 옵션과 원본 실행, 다운그레이드 제한, 부분 정산, 타 사용자 견적 거절. |
-| `StreamingControllerTest`, `PiiApprovalExpiryTest` | SSE 시작 전 428·402 처리, 승인 유효기간과 요청 연결. |
+| `StreamingControllerTest`, `PiiApprovalExpiryTest` | SSE 시작 전 428·402 처리, 승인 유효기간과 요청 연결, 승인 시 Gemini 재호출 없이 검토한 가명본 사용. |
 | `PiiMaskingSessionTest`, `DocumentPrivacyTest` | 차량번호와 명시된 고객사명 등 직접 식별자 마스킹, 청크 경계 복원, 매핑 폐기, 금액·주문코드 보존과 잘못된 후보 거절. |
 | `LocalDocumentPrivacyHttpTest`, `LocalDocumentPrivacyEvaluationTest` | 로컬 HTTP 스텁의 마스킹·`no-store`·503 처리, 선택 Ollama 실모델의 합성 문서 평가. |
 | `ProjectAuthenticationFilterTest` | 프로젝트 간 격리, 자격 증명 설정, ACK와 정산 조회의 소유권. |
 | `ModelRoutingTest`, `ProviderAdaptersTest`, `ProviderHttpClientTest` | 가용성 장애와 타임아웃 폴백, 첫 출력 후 전환 차단, 공급자 요청·이벤트·인증 헤더. |
 | `ModelPricingRegistryTest`, `OptimizationDecisionTest` | 모델 단가, 캐시 할인, 정수 범위와 승인 상태. |
 | `SettlementQueueAlertsTest` | 아웃박스·DLQ 경보 임계치, 관측 실패와 복구. |
+| `GeminiCompilerClientTest` | 로컬 HTTP 서버에서 전송 전 마스킹, JSON 응답 검증, 비용 비교와 API 실패 시 로컬 전환을 확인한다. |
 
-최신 검증에서 Gradle 테스트 99건이 통과했다. Docker 통합 테스트 24건과 선택 Ollama 실모델 평가 1건은 실행 조건이 충족되지 않아 건너뛰었다. 위 로컬 HTTP 호출은 별도로 실행했다. k6는 실행하지 않았다.
+테스트별 통과·실패·건너뜀은 `build/reports/tests/test/index.html`에서 확인할 수 있다. Docker 통합 테스트와 선택 Ollama 평가는 실행 환경에 따라 건너뛸 수 있다. k6는 별도로 실행한다.
 
 <details>
 <summary>선택 검증 및 연동</summary>
 
-기본 화면의 **요청 검토**는 Java 규칙과 로컬 토크나이저를 사용한다. Ollama 설정은 아래 문서 전용 API와 선택 실행 프로필에 필요하다.
+**Gemini 요청 검토**를 사용하려면 서버 환경 변수 `GEMINI_API_KEY`를 설정하고 서버를 재시작한다. 키를 저장소나 브라우저에 입력하지 않는다. 웹의 **요청 검토**와 `POST /v1/chat/analyze?format=compiler-v3`에 적용된다. 기본 분석 API의 응답 계약은 유지한다.
+
+기본 모델 `gemini-2.5-flash`에 대해 Google이 사용 불가 응답(404)을 반환하면 [권장 대체 모델](https://ai.google.dev/gemini-api/docs/deprecations#gemini-25-flash-models)을 지정할 수 있다. PowerShell에서 다음 두 명령을 같은 창에서 실행한다.
+
+```powershell
+$env:GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+.\gradlew.bat bootRun
+```
+
+Java는 [시스템 프롬프트](src/main/resources/prompts/compiler-v3.txt)와 마스킹된 요청을 전송한다. 검토 화면에서 Gemini와 로컬 규칙 중 어떤 방식으로 처리했는지 확인할 수 있다. 서버는 실행 가능한 검토 결과를 메모리에 최대 5분간 보관하며 승인 시 한 번만 사용한다.
+
+Ollama 설정은 아래 문서 전용 API와 선택 실행 프로필에 필요하다.
 
 - **동시 홀딩과 캐시 부하.** 새 계정에 2,403크레딧을 넣고 그 UUID를 `RACE_USER_ID`로 지정한 다음 `k6 run load-tests/concurrency.js`를 실행한다. 승인 한 건과 나머지 402를 검증한다. 잔액이 있는 별도 계정 두 개를 `NO_CACHE_USER_ID`·`WARM_CACHE_USER_ID`로 설정해 `k6 run load-tests/cache.js`를 실행하면 캐시 워밍 후 WireMock 추가 호출을 비교한다.
 - **Ollama 문서 검토.** `docker compose --profile ollama up -d ollama`로 실행한 뒤 `docker compose --profile ollama exec ollama ollama pull qwen2.5:7b`로 모델을 준비한다. `POST /v1/chat/privacy/document-preview`에 `X-User-Id`와 `{"text":"..." }`를 보낸다. 실모델 평가는 `RUN_OLLAMA_PRIVACY_EVALUATION=true`를 지정한 뒤 `./gradlew test --tests '*LocalDocumentPrivacyEvaluationTest' --rerun-tasks`로 실행한다.

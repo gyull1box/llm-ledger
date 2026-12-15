@@ -3,3 +3,11 @@ build/
 .idea/
 *.iml
 .env
+
+# Local review captures and portfolio build intermediates
+/output/preflight-archive/
+/output/preflight-reviews.json
+/output/decision-reviews.json
+/output/preflight-review-report.md
+/output/pdf/llm-ledger-portfolio.pdf
+/tmp/pdfs/portfolio/
